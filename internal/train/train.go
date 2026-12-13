@@ -16,8 +16,8 @@
 package train
 
 import (
-	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"fmt"
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"sort"
 	"strconv"
 	"strings"
