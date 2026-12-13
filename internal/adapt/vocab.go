@@ -86,7 +86,11 @@ func (v *Vocab) Show(st *store.Store, sh *store.Show) (*Show, error) {
 	if err != nil {
 		return nil, err
 	}
+	seasons, err := st.GroupSeasons(sh.ID)
+	if err != nil {
+		return nil, err
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
-	return NewShow(sh, off, v.vocab), nil
+	return NewShow(sh, off, v.vocab).WithSeasons(seasons), nil
 }

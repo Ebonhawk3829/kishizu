@@ -254,6 +254,7 @@ func (s *Store) addColumns() error {
 		{"alias", "source", "TEXT NOT NULL DEFAULT 'manual'"},
 		{"seen", "origin", "TEXT NOT NULL DEFAULT 'grab'"},
 		{"episode", "exposed_at", "TEXT"},
+		{"group_offset", "season_label", "INTEGER"},
 	}
 	for _, c := range cols {
 		rows, err := s.db.Query(
@@ -994,6 +995,41 @@ func (s *Store) SetGroupOffset(showID int64, group string, offset int, learnedFr
 		ON CONFLICT (show_id, group_name) DO UPDATE SET offset_value = excluded.offset_value,
 			learned_from = excluded.learned_from`, showID, group, offset, learnedFrom)
 	return err
+}
+
+// SetGroupSeason records the season number a group writes for a show, as
+// confirmed in training. 0 is ignored: a title without a season says nothing.
+func (s *Store) SetGroupSeason(showID int64, group string, season int) error {
+	if season <= 0 {
+		return nil
+	}
+	if group == "" {
+		group = "(none)"
+	}
+	_, err := s.db.Exec(`UPDATE group_offset SET season_label = ? WHERE show_id = ? AND group_name = ?`,
+		season, showID, group)
+	return err
+}
+
+// GroupSeasons returns the season label each group writes for a show, for the
+// groups where one is known.
+func (s *Store) GroupSeasons(showID int64) (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT group_name, season_label FROM group_offset
+		WHERE show_id = ? AND season_label IS NOT NULL AND season_label > 0`, showID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var g string
+		var v int
+		if err := rows.Scan(&g, &v); err != nil {
+			return nil, err
+		}
+		out[g] = v
+	}
+	return out, rows.Err()
 }
 
 // ClearGroupOffsets removes every learned offset for a show, so training can

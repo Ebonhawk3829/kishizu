@@ -21,9 +21,21 @@ import (
 
 // Show adapts a stored show to the interface the matcher needs.
 type Show struct {
-	sh    *store.Show
-	off   map[string]int
-	vocab *release.Vocabulary
+	sh      *store.Show
+	off     map[string]int
+	seasons map[string]int
+	vocab   *release.Vocabulary
+}
+
+// WithSeasons attaches the season label each group writes.
+func (s *Show) WithSeasons(seasons map[string]int) *Show {
+	s.seasons = seasons
+	return s
+}
+
+// GroupSeason looks up the season label a group writes for this show.
+func (s *Show) GroupSeason(group string) (int, bool) {
+	return match.LookupOffset(group, s.seasons)
 }
 
 // Compile-time check that the adapter satisfies the matcher's contract.

@@ -25,6 +25,11 @@ type Show interface {
 	// the per-group map: KnownOffsets is deduplicated, so it cannot express
 	// "three groups all agree" versus "one group happens to use this offset".
 	GroupOffsets() map[string]int
+	// GroupSeason returns the season number a group writes for this show,
+	// when training has seen one. Groups disagree: Tougen Anki's second arc
+	// is S02 to VARYG and S01 to Doomdos, and the schedule calls Jujutsu
+	// Kaisen's Culling Game part 2 "Season 4" while every group writes S03.
+	GroupSeason(group string) (int, bool)
 }
 
 // Result is the outcome of matching one release against one show.
@@ -36,6 +41,9 @@ type Result struct {
 	// it sharpens as the model learns more about the show.
 	Confidence float64
 	Reason     string
+	// SeasonNote is set by MatchAnySeason when the release's season label
+	// disagrees with what is known for the show.
+	SeasonNote string
 }
 
 // Confident reports whether the model is sure enough to act without asking.
@@ -217,11 +225,23 @@ func showSeason(s Show) int {
 // name carries a season has no such escape: "Show 3rd Season" must not accept
 // "Show S02E03", however many of the other tokens it shares.
 func seasonConflict(s Show, title string) (bool, string) {
+	got := release.SeasonOf(title)
+	// What this group has been seen to call the season wins: it is the
+	// group's own convention, confirmed in training.
+	group := release.Parse(title).Group
+	if group == "" {
+		group = "(none)"
+	}
+	if label, ok := s.GroupSeason(group); ok && label > 0 {
+		if got == 0 || got == label {
+			return false, ""
+		}
+		return true, fmt.Sprintf("release is season %d, %s calls this show season %d", got, group, label)
+	}
 	want := showSeason(s)
 	if want == 0 {
 		return false, ""
 	}
-	got := release.SeasonOf(title)
 	if got == 0 || got == want {
 		return false, ""
 	}
@@ -242,7 +262,15 @@ func seasonConflict(s Show, title string) (bool, string) {
 // important finding from the prototype: within one show, groups disagree about
 // numbering. BLEACH TYBW episode 7 is "07" to Erai-raws and "47" to SubsPlease,
 // ToonsHub and VARYG. A single show-level offset cannot satisfy both.
-func Match(s Show, title string) Result {
+func Match(s Show, title string) Result { return matchWith(s, title, true) }
+
+// MatchAnySeason is Match without the season check, for training: a group
+// that labels the season differently from the schedule must still be shown,
+// so the user can confirm it and teach the group's own label. The result's
+// SeasonNote says when the label disagrees.
+func MatchAnySeason(s Show, title string) Result { return matchWith(s, title, false) }
+
+func matchWith(s Show, title string, checkSeason bool) Result {
 	ok, why := AliasGate(s.Aliases(), title)
 	if !ok {
 		return Result{Reason: why}
@@ -255,9 +283,33 @@ func Match(s Show, title string) Result {
 	// token and clear it comfortably; the season number is the one token that
 	// tells them apart. Releases that do not name a season are still allowed,
 	// because most titles omit it.
+	seasonNote := ""
 	if conflict, why := seasonConflict(s, title); conflict {
-		return Result{Reason: why}
+		// A group whose own label is known and disagrees is a different
+		// season, training or not. Only a disagreement with the schedule's
+		// numbering is worth showing in training.
+		if checkSeason || groupLabelKnown(s, r) {
+			return Result{Reason: why}
+		}
+		seasonNote = why
 	}
+	res := matchEpisode(s, r)
+	res.SeasonNote = seasonNote
+	return res
+}
+
+// groupLabelKnown reports whether training has seen the season label this
+// release's group writes for the show.
+func groupLabelKnown(s Show, r release.Release) bool {
+	group := r.Group
+	if group == "" {
+		group = "(none)"
+	}
+	n, ok := s.GroupSeason(group)
+	return ok && n > 0
+}
+
+func matchEpisode(s Show, r release.Release) Result {
 
 	raw := r.RawEpisode()
 	if raw == 0 {
@@ -334,6 +386,12 @@ type MemShow struct {
 	Alias    []string
 	Offsets  map[string]int
 	Defaults []int
+	// Seasons is the season label each group writes, when known.
+	Seasons map[string]int
+}
+
+func (m *MemShow) GroupSeason(group string) (int, bool) {
+	return LookupOffset(group, m.Seasons)
 }
 
 func (m *MemShow) CanonicalName() string { return m.Name }

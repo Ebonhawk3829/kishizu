@@ -16,6 +16,7 @@
 package train
 
 import (
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"fmt"
 	"sort"
 	"strconv"
@@ -38,6 +39,9 @@ type Candidate struct {
 	Novelty float64
 	// Unseen lists what is new about it, for display.
 	Unseen []string
+	// SeasonNote says when the release's season label differs from what is
+	// known for the show. Accepting it teaches the group's own label.
+	SeasonNote string
 }
 
 // Session is one training run for one show.
@@ -62,11 +66,15 @@ func NewSession(st *store.Store, sh *store.Show, targetEp int) (*Session, error)
 		return nil, err
 	}
 	known := distinct(offsets)
+	seasons, err := st.GroupSeasons(sh.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	return &Session{
 		st:           st,
 		show:         sh,
-		m:            &match.MemShow{Name: sh.CanonicalName, Alias: sh.Aliases, Offsets: offsets, Defaults: known},
+		m:            &match.MemShow{Name: sh.CanonicalName, Alias: names.CleanAll(sh.Aliases), Offsets: offsets, Defaults: known, Seasons: seasons},
 		TargetEp:     targetEp,
 		Asked:        map[string]bool{},
 		gradedTokens: map[string]bool{},
@@ -87,6 +95,7 @@ func (s *Session) Seed(title string) error {
 	off := raw - s.TargetEp
 
 	s.m.Offsets[group] = off
+	s.learnSeason(group, r)
 	s.m.Defaults = distinct(s.m.Offsets)
 	s.Accepted++
 	return nil
@@ -113,9 +122,24 @@ func (s *Session) Teach(title string, ep int) error {
 		group = "(none)"
 	}
 	s.m.Offsets[group] = raw - ep
+	s.learnSeason(group, r)
 	s.m.Defaults = distinct(s.m.Offsets)
 	s.Accepted++
 	return nil
+}
+
+// learnSeason records the season a confirmed release's group writes, when
+// the title carries one: that group's label is then what its releases are
+// checked against, not the schedule's numbering.
+func (s *Session) learnSeason(group string, r release.Release) {
+	n := r.SeasonNumber()
+	if n <= 0 {
+		return
+	}
+	if s.m.Seasons == nil {
+		s.m.Seasons = map[string]int{}
+	}
+	s.m.Seasons[group] = n
 }
 
 // noveltyWeights say how much a newly-seen value is worth learning.
@@ -234,12 +258,14 @@ func (s *Session) Propose(items []nyaa.Item, n int) []Candidate {
 			continue
 		}
 
-		res := match.Match(s.m, it.Title)
+		// Any season label: a group that numbers the season differently
+		// from the schedule must be shown to be taught.
+		res := match.MatchAnySeason(s.m, it.Title)
 		if !res.Matched {
 			continue
 		}
 
-		c := Candidate{Item: it, Episode: res.Episode, Why: res.Reason}
+		c := Candidate{Item: it, Episode: res.Episode, Why: res.Reason, SeasonNote: res.SeasonNote}
 		c.Uncertainty = 1.0 - res.Confidence
 		if res.Episode == 0 {
 			// No number at all: nothing to be confident about.
@@ -304,6 +330,7 @@ func (s *Session) Accept(c Candidate) error {
 		group = "(none)"
 	}
 	s.m.Offsets[group] = raw - s.TargetEp
+	s.learnSeason(group, r)
 	s.m.Defaults = distinct(s.m.Offsets)
 	return nil
 }
@@ -365,6 +392,11 @@ func (s *Session) Offsets() map[string]int {
 func (s *Session) Commit() error {
 	for g, off := range s.m.Offsets {
 		if err := s.st.SetGroupOffset(s.show.ID, g, off, "training"); err != nil {
+			return err
+		}
+	}
+	for g, n := range s.m.Seasons {
+		if err := s.st.SetGroupSeason(s.show.ID, g, n); err != nil {
 			return err
 		}
 	}

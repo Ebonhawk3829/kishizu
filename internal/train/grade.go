@@ -189,6 +189,7 @@ func (s *Session) ApplyGrades(g GradedRelease, grades map[Attribute]Grade, ep in
 	if grade := grades[AttrEpisode]; grade == GradeGood && g.RawEpisode != 0 {
 		if correctedGroup != "" {
 			s.m.Offsets[correctedGroup] = g.RawEpisode - ep
+			s.learnSeason(correctedGroup, release.Parse(g.Title))
 			s.m.Defaults = distinct(s.m.Offsets)
 			s.Accepted++
 		} else if err := s.Teach(g.Title, ep); err != nil {

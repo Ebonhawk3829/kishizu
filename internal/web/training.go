@@ -325,7 +325,7 @@ func (s *Server) handleTrainInspect(w http.ResponseWriter, r *http.Request) {
 	if ep == 0 {
 		ep = s.session.ep
 	}
-	res := match.Match(s.session.sess.Show(), title)
+	res := match.MatchAnySeason(s.session.sess.Show(), title)
 	resolved := 0
 	if res.Matched {
 		resolved = res.Episode
@@ -399,7 +399,7 @@ func (s *Server) handleTrainGrade(w http.ResponseWriter, r *http.Request) {
 		ep = s.session.ep
 	}
 
-	res := match.Match(s.session.sess.Show(), req.Title)
+	res := match.MatchAnySeason(s.session.sess.Show(), req.Title)
 	resolved := 0
 	if res.Matched {
 		resolved = res.Episode
@@ -485,7 +485,7 @@ func (s *Server) handleTrainAcceptAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res := match.Match(s.session.sess.Show(), req.Title)
+	res := match.MatchAnySeason(s.session.sess.Show(), req.Title)
 	resolved := 0
 	if res.Matched {
 		resolved = res.Episode
