@@ -31,17 +31,15 @@ func TestNextEpisodeRoundTrip(t *testing.T) {
 	if at == nil || !at.Equal(airs) {
 		t.Errorf("at = %v, want %v", at, airs)
 	}
-	// With nothing watched, the effective anchor is ep1 — the gate caps at
-	// progress, and ep8's slot says nothing about when ep1 aired. The cache
-	// only holds slots the refresh saw while the episode was "next", so a
-	// show set straight to ep8 has no ep1 time: the effective anchor hunts
-	// immediately rather than waiting on a date that will never come.
+	// With nothing downloaded, the effective anchor is ep1: every released
+	// episode is owed. Ep1's slot was never published to us, so its hunting
+	// window opens when it became owed — now.
 	en, eat, err := s.NextEpisode(sh.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if en != 1 || eat != nil {
-		t.Errorf("effective = %d, %v; want 1, nil (gated to progress, no cached slot)", en, eat)
+	if en != 1 || eat == nil || eat.Before(time.Now().Add(-time.Minute)) {
+		t.Errorf("effective = %d, %v; want 1, ~now (owed from now)", en, eat)
 	}
 }
 
@@ -64,46 +62,55 @@ func TestNextEpisodeNilWhenUnknown(t *testing.T) {
 	}
 }
 
-// TestWatchGateCapsAnchorAtProgress: the effective anchor is the earlier of
-// the site's cursor and the user's progress. The site advertising ep8 while
-// nothing is watched anchors kishizu at ep1 — the episodes the user has not
-// consumed are not done with, whatever the countdown says.
-func TestWatchGateCapsAnchorAtProgress(t *testing.T) {
+// TestAnchorFollowsDownloadsNotWatching: the episode kishizu hunts next is the
+// first one with no download recorded. Watching has no say: downloaded but
+// unwatched episodes are done as far as hunting goes.
+func TestAnchorFollowsDownloadsNotWatching(t *testing.T) {
 	s := testStore(t)
 	sh, _ := s.CreateShow("Show", nil)
-	airs := time.Date(2026, 9, 13, 0, 0, 0, 0, time.UTC)
-	if err := s.SetNextEpisode(sh.ID, 8, airs); err != nil {
+	if err := s.SetNextEpisode(sh.ID, 8, time.Date(2026, 9, 13, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-
-	// Nothing watched: effective anchor is ep1. The show was set straight
-	// to ep8, so ep1's slot was never published to us — the anchor has no
-	// air time and hunts immediately.
-	n, at, err := s.NextEpisode(sh.ID)
+	for ep := 1; ep <= 3; ep++ {
+		if err := s.UpsertEpisode(sh.ID, ep, "downloading", "h", "t"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, _, err := s.NextEpisode(sh.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Errorf("n = %d, want 1 (nothing watched)", n)
-	}
-	if at != nil {
-		t.Errorf("at = %v, want nil (ep1 slot never published)", at)
-	}
-
-	// Watch ep1: the gate advances to ep2. The site's cursor is untouched.
-	if _, err := s.MarkWatchedUpTo(sh.ID, 1, false); err != nil {
-		t.Fatal(err)
-	}
-	n, _, err = s.NextEpisode(sh.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 2 {
-		t.Errorf("n = %d, want 2 after watching ep1", n)
+	if n != 4 {
+		t.Errorf("n = %d, want 4 (1-3 downloaded, none watched)", n)
 	}
 	siteN, _, _ := s.SiteNextEpisode(sh.ID)
 	if siteN != 8 {
-		t.Errorf("site next = %d, want 8 (gate must not move the site fact)", siteN)
+		t.Errorf("site next = %d, want 8", siteN)
+	}
+	if !s.Owed(sh.ID, time.Now()) {
+		t.Error("eps 4-8 have aired with no download: owed")
+	}
+}
+
+// TestStartEpisodeFloorsOwed: "start at episode N" means nothing before N is
+// owed.
+func TestStartEpisodeFloorsOwed(t *testing.T) {
+	s := testStore(t)
+	sh, _ := s.CreateShow("Show", nil)
+	if err := s.SetNextEpisode(sh.ID, 6, time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetStartEpisode(sh.ID, 6); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.NextOwed(sh.ID); n != 6 {
+		t.Errorf("NextOwed = %d, want 6", n)
+	}
+	if err := s.UpsertEpisode(sh.ID, 6, "downloading", "h", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Owed(sh.ID, time.Now()) {
+		t.Error("ep6 is the only released episode from the start: nothing owed")
 	}
 }
 
@@ -137,15 +144,13 @@ func TestWatchGateHiatusNoPhantomDates(t *testing.T) {
 	}
 }
 
-// TestCatchUpWindowOpensAtExposure: the site is at ep8 and the user just
-// watched ep1. Ep2's air window closed weeks ago, but the episode was never
-// huntable until the watch signal exposed it — so the effective anchor's
-// time is the exposure moment, not the stale air date, and the episode reads
-// as hunting instead of "no release found" before the listener ever looked.
-func TestCatchUpWindowOpensAtExposure(t *testing.T) {
+// TestBackfillWindowOpensWhenOwed: ep2 aired 30 days ago and has no
+// download. When it becomes the episode kishizu hunts, its window opens then,
+// not 30 days ago, so it hunts at full rate instead of reading as
+// "no release found" before anyone looked.
+func TestBackfillWindowOpensWhenOwed(t *testing.T) {
 	s := testStore(t)
 	sh, _ := s.CreateShow("Show", nil)
-	// The refresh saw ep2 when it was next, long ago.
 	ep2 := time.Now().AddDate(0, 0, -30)
 	if err := s.SetNextEpisode(sh.ID, 2, ep2); err != nil {
 		t.Fatal(err)
@@ -153,10 +158,10 @@ func TestCatchUpWindowOpensAtExposure(t *testing.T) {
 	if err := s.SetNextEpisode(sh.ID, 8, time.Now().Add(24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-
-	// Watch ep1: the gate exposes ep2. The exposure stamp must move the
-	// effective time from 30 days ago to now.
-	if _, err := s.MarkWatchedUpTo(sh.ID, 1, false); err != nil {
+	if err := s.UpsertEpisode(sh.ID, 1, "downloading", "h", "t"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MaterialiseAnchorEpisode(sh.ID); err != nil {
 		t.Fatal(err)
 	}
 	n, at, err := s.NextEpisode(sh.ID)
@@ -166,11 +171,8 @@ func TestCatchUpWindowOpensAtExposure(t *testing.T) {
 	if n != 2 {
 		t.Errorf("n = %d, want 2", n)
 	}
-	if at == nil {
-		t.Fatal("at = nil, want the exposure stamp")
-	}
-	if at.Before(time.Now().Add(-time.Minute)) {
-		t.Errorf("at = %v, want ~now (exposure), not the stale air date %v", at, ep2)
+	if at == nil || at.Before(time.Now().Add(-time.Minute)) {
+		t.Errorf("at = %v, want ~now (owed from now), not the stale air date %v", at, ep2)
 	}
 }
 
@@ -210,12 +212,10 @@ func TestCatchUpWindowClosesEventually(t *testing.T) {
 	}
 }
 
-// TestWatchGateBehindSiteHuntsImmediately: the site is at ep8, the user has
-// watched nothing, and ep1's slot was never cached (the show was added
-// mid-season). The effective anchor has no air time, which reads as hunting —
-// the episode aired, and waiting for a date that will never come would
-// forget it.
-func TestWatchGateBehindSiteHuntsImmediately(t *testing.T) {
+// TestMidSeasonAddHuntsFromNow: the site is at ep8, nothing is downloaded
+// and ep1's slot was never cached (the show was added mid-season). Ep1 is
+// owed from the moment the show was added, so it hunts now.
+func TestMidSeasonAddHuntsFromNow(t *testing.T) {
 	s := testStore(t)
 	sh, _ := s.CreateShow("Show", nil)
 	if err := s.SetNextEpisode(sh.ID, 8, time.Now().Add(24*time.Hour)); err != nil {
@@ -228,7 +228,7 @@ func TestWatchGateBehindSiteHuntsImmediately(t *testing.T) {
 	if n != 1 {
 		t.Errorf("n = %d, want 1", n)
 	}
-	if at != nil {
-		t.Errorf("at = %v, want nil (no slot was ever published to us)", at)
+	if at == nil || at.Before(time.Now().Add(-time.Minute)) {
+		t.Errorf("at = %v, want ~now", at)
 	}
 }

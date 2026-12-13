@@ -179,19 +179,8 @@ func (s *Store) MarkWatchedUpTo(showID int64, n int, force bool) (int, error) {
 		}
 		marked++
 	}
-	// Consumed episodes have no future: drop their cached air slots so the
-	// cache only ever holds episodes the gate can still act on.
-	if marked > 0 {
-		if err := s.ClearAirCache(showID, n); err != nil {
-			return marked, err
-		}
-		// The gate just exposed the next episode: stamp its hunting window's
-		// opening so a catch-up binge hunts from now, not from a long-past
-		// air time.
-		if err := s.StampExposure(showID, s.NextUnwatched(showID)); err != nil {
-			return marked, err
-		}
-	}
+	// Watching decides deletion only. It does not move what is hunted, so
+	// there is nothing else to update here.
 	return marked, nil
 }
 
@@ -300,10 +289,36 @@ func (s *Store) Unlatch(showID int64, number int) error {
 	if e.State != episode.Downloaded && !e.State.Terminal() && e.State != episode.Missing {
 		return nil
 	}
+	// Stamped as exposed now, so the re-grab gets a full hunting window even
+	// when the episode aired long ago.
 	_, err = s.db.Exec(`UPDATE episode SET state = ?, file_path = NULL, infohash = NULL,
-		release_title = NULL, downloaded_at = NULL, watched_at = NULL
+		release_title = NULL, downloaded_at = NULL, watched_at = NULL, exposed_at = datetime('now')
 		WHERE show_id = ? AND number = ?`, string(episode.Wanted), showID, number)
 	return err
+}
+
+// NextOwed returns the first episode, from the show's start episode on, with
+// no download recorded: no row, or a row still wanted. This is what kishizu
+// hunts next. Downloading, downloaded, missing, watched and deleted all mean a
+// download was recorded; blocked means the user settled it.
+//
+// It is not capped at what has aired; callers compare it with Released.
+func (s *Store) NextOwed(showID int64) int {
+	next := s.startEpisode(showID)
+	eps, err := s.EpisodesForShow(showID)
+	if err != nil {
+		return next
+	}
+	settled := map[int]bool{}
+	for _, ep := range eps {
+		if ep.State != episode.Wanted {
+			settled[ep.Number] = true
+		}
+	}
+	for settled[next] {
+		next++
+	}
+	return next
 }
 
 // NextUnwatched returns the episode after the highest one the user has

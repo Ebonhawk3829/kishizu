@@ -1465,7 +1465,10 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) {
 			aired := j.Downloaded > 0 || j.Watched > 0 || j.Deleted > 0 ||
 				siteEp > 1 ||
 				(anchorEp == 1 && anchorAt != nil && !anchorAt.After(time.Now()))
-			j.State, j.NeedsAttention = showState(states, j.Trained, aired, sh.Source == store.SourceSeaDex, sh.Finished())
+			// Complete needs both halves: the schedule says no more are
+			// coming, and every released episode has a download.
+			done := sh.Finished() && !s.st.Owed(sh.ID, time.Now())
+			j.State, j.NeedsAttention = showState(states, j.Trained, aired, sh.Source == store.SourceSeaDex, done)
 		}
 		// A 0 site cursor is corruption rather than a schedule (see the aired
 		// calculation above): serving it would render an "Ep 0" line for a
@@ -1539,8 +1542,8 @@ const Complete = "complete"
 // trained, so the usual "has it aired yet" and "is it trained" questions do
 // not apply: it is already on disk or on its way.
 // finished reports that the schedule's Status field says the season has
-// ended. Such a show is never hunted again, so it reads as complete: there
-// is no next episode coming.
+// ended AND every released episode has a download. Only then is there
+// nothing left to hunt, so it reads as complete.
 func showState(states []cycle.State, trained, aired, adopted, finished bool) (string, bool) {
 	attention := false
 	for _, s := range states {

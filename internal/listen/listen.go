@@ -127,9 +127,22 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 		// The schedule says the season has ended. This is the page's own
 		// Status, not an inference from a missing countdown — a show on
 		// hiatus has no countdown either, and must keep polling.
-		if sh.Finished() {
-			debug.Log("%s: schedule says finished, not polling", sh.CanonicalName)
-			l.note(sh.ID, "show", "not polled: schedule says finished", "", 0, "", "")
+		// Finished and nothing owed is complete. Finished with an episode
+		// still undownloaded keeps hunting: the schedule ending does not
+		// mean every episode was found.
+		if sh.Finished() && !l.st.Owed(sh.ID, now) {
+			debug.Log("%s: complete, not polling", sh.CanonicalName)
+			l.note(sh.ID, "show", "not polled: complete", "", 0, "", "")
+			continue
+		}
+		// The episode the hunt is on must have a row to be seen below. The
+		// refresh creates one when the countdown moves, but a download landing
+		// moves it too.
+		if err := l.st.MaterialiseAnchorEpisode(sh.ID); err != nil {
+			debug.Log("due shows: %s: %v", sh.CanonicalName, err)
+		}
+		eps, err = l.st.EpisodesForShow(sh.ID)
+		if err != nil {
 			continue
 		}
 
@@ -355,15 +368,12 @@ func (l *Listener) evaluate(sh *store.Show, m *adapt.Show, it nyaa.Item) Decisio
 		return d
 	}
 
-	// 6. Air-date guard. If the show's cadence is known, a release published
-	// well before this week's air date is for an older episode — either a
-	// mis-numbered back-catalogue upload or a batch. Rejecting it prevents
-	// grabbing the wrong episode during a show's first run.
-	//
-	// Lower bound only: v2 re-uploads and remakes land LATE and are good
+	// 6. Season guard. A release published before this season began is from
+	// an earlier season or the back catalogue, whatever number it carries.
+	// Lower bound only: v2 re-uploads and remakes land late and are good
 	// candidates.
 	if !l.airDateOK(sh, it) {
-		d.Reason = "published before this week's air date"
+		d.Reason = "published before this season started"
 		return d
 	}
 
@@ -379,32 +389,28 @@ func (l *Listener) evaluate(sh *store.Show, m *adapt.Show, it nyaa.Item) Decisio
 	return d
 }
 
-// airDateOK reports whether a release's publication date is consistent with
-// the episode being current.
+// seasonSlack is how far before the estimated season start a release may be
+// published and still count. The estimate projects back a week per episode,
+// so a skipped week or two makes it late; two weeks covers that, and a
+// previous season is months earlier.
+const seasonSlack = 14 * 24 * time.Hour
+
+// airDateOK reports whether a release was published after this season began.
 //
-// The schedule's next-episode point is the anchor: episodes before it project
-// back a week at a time, and a release claiming to be any episode up to n
-// cannot predate a week before the oldest such episode. Shows with no
-// schedule point are always accepted: the guard is diagnostic-quality data and
-// must never block a good grab. Lower bound only — v2 re-uploads land LATE
-// and are good candidates.
+// The cut-off is the same for every episode: the season start, less slack.
+// It does not move with what has been downloaded or watched, so an episode
+// owed for weeks is judged exactly as it was the day it aired. Shows with no
+// schedule point are always accepted: the guard must never block a good grab
+// on missing data.
 func (l *Listener) airDateOK(sh *store.Show, it nyaa.Item) bool {
 	if it.PubDate.IsZero() {
 		return true
 	}
-	n, at, err := l.st.NextEpisode(sh.ID)
-	if err != nil {
-		// Fail open — the guard is diagnostic-quality data and must never
-		// block a good grab — but a database error is not the same as "no
-		// schedule point", and treating it as one hides the failure.
-		debug.Log("%s: next episode lookup: %v", sh.CanonicalName, err)
+	start := l.st.SeasonStart(sh.ID)
+	if start == nil {
 		return true
 	}
-	if at == nil || n <= 0 {
-		return true
-	}
-	oldest := at.AddDate(0, 0, -7*(n-1))
-	return !it.PubDate.Before(oldest.Add(-24 * time.Hour))
+	return !it.PubDate.Before(start.Add(-seasonSlack))
 }
 
 // Best picks the highest-ranked candidate per episode from a set of grab

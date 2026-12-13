@@ -722,14 +722,14 @@ func (s *Store) NextEpisode(showID int64) (int, *time.Time, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	progress := s.NextUnwatched(showID)
+	progress := s.NextOwed(showID)
 
 	n, at := siteN, siteAt
 	if progress < n || n <= 0 {
-		// The user is behind the site's cursor: the effective episode is the
-		// first unconsumed one, and its air time comes from the cache — the
-		// site published that slot when the episode was next, and the refresh
-		// has since moved the countdown past it.
+		// An earlier episode still has no download: the effective episode is
+		// that one, and its air time comes from the cache — the site
+		// published that slot when the episode was next, and the refresh has
+		// since moved the countdown past it.
 		n = progress
 		at = s.cachedAirTime(showID, n)
 		// The window opens no earlier than exposure: a stale air time must
@@ -859,9 +859,74 @@ func (s *Store) MaterialiseAnchorEpisode(showID int64) error {
 	if n < 1 {
 		return nil
 	}
-	_, err = s.db.Exec(`INSERT OR IGNORE INTO episode (show_id, number, state)
-		VALUES (?, ?, 'wanted')`, showID, n)
+	// The row is stamped as it is created: an episode that becomes owed long
+	// after it aired (a show added mid-season, a gap in the backlog) gets a
+	// full hunting window from now rather than one that closed weeks ago.
+	_, err = s.db.Exec(`INSERT OR IGNORE INTO episode (show_id, number, state, exposed_at)
+		VALUES (?, ?, 'wanted', datetime('now'))`, showID, n)
 	return err
+}
+
+// Released returns the highest episode the schedule says has aired. known is
+// false when the show has no schedule point, and then nothing can be said.
+//
+// The countdown names the next episode and when it airs: once that time has
+// passed the episode is out, otherwise the one before it is the latest.
+func (s *Store) Released(showID int64, now time.Time) (n int, known bool) {
+	siteN, siteAt, err := s.SiteNextEpisode(showID)
+	if err != nil || siteN <= 0 || siteAt == nil {
+		return 0, false
+	}
+	if !siteAt.After(now) {
+		return siteN, true
+	}
+	return siteN - 1, true
+}
+
+// SeasonStart estimates when episode 1 of the season aired, from every slot
+// the schedule has published for the show: each slot projects back a week per
+// episode, and the earliest projection wins. nil when nothing is known.
+//
+// It is an estimate. A skipped week makes a later slot project too late, so
+// callers that use it as a cut-off must allow slack; the earliest slot is used
+// because it has the fewest weeks in which a skip could have happened.
+func (s *Store) SeasonStart(showID int64) *time.Time {
+	var best *time.Time
+	consider := func(n int, at *time.Time) {
+		if n < 1 || at == nil {
+			return
+		}
+		t := at.AddDate(0, 0, -7*(n-1))
+		if best == nil || t.Before(*best) {
+			best = &t
+		}
+	}
+	rows, err := s.db.Query(`SELECT episode, airs_at FROM air_cache WHERE show_id = ?`, showID)
+	if err == nil {
+		for rows.Next() {
+			var n int
+			var at sql.NullString
+			if rows.Scan(&n, &at) == nil {
+				consider(n, parseTime(at))
+			}
+		}
+		rows.Close()
+	}
+	if n, at, err := s.SiteNextEpisode(showID); err == nil {
+		consider(n, at)
+	}
+	return best
+}
+
+// Owed reports whether any released episode, from the show's start episode
+// on, still has no download recorded. This is the hunting question, and the
+// complete question: watching has nothing to do with either.
+func (s *Store) Owed(showID int64, now time.Time) bool {
+	released, known := s.Released(showID, now)
+	if !known {
+		return false
+	}
+	return s.NextOwed(showID) <= released
 }
 
 // DeleteShow removes a show and everything hanging off it (cascade).
