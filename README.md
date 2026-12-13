@@ -31,9 +31,10 @@ files it in your library, and deletes it once you have watched it.
 
 Air times come from animeschedule.net: the daily refresh stores each tracked
 show's next episode and when it airs, and the seasonal browse list is
-refreshed weekly. A watch signal also re-reads just that show's page, so a
-season the site marks Finished reclassifies when you finish watching it, not
-a day later. Everything is cached locally, so kishizu keeps working when the
+refreshed weekly. A watch signal also re-reads just that show's page.
+
+Every episode that is out downloads straight away, however many you have
+watched. Watching only decides when a file is deleted. Everything is cached locally, so kishizu keeps working when the
 site is down.
 
 ## Contents
@@ -257,6 +258,14 @@ attach one with `-backfill-slugs`.
 Only romanised names are imported as aliases. Japanese names cannot appear in
 release titles, and short abbreviations risk false matches.
 
+**Names.** Each show's **Names** button lists the names it is found by, and
+what each search last returned. Kishizu searches Nyaa with every name, and also
+with each name's season ("3rd Season", "Season 3") and subtitle taken off, so
+groups that write `S03E12` are found. Nyaa requires every word of a search to be
+in the title, which is why the shorter forms matter. Add a name here if a group
+titles the show in a way none of the names cover. A card says so when none of
+its names find the show once it is airing.
+
 **Catching up a show already airing.** When a show you add already has episodes
 out, kishizu asks where to start: **Download from episode 1** to backfill the
 ones you missed, or **Start at episode N** to ignore the backlog and only track
@@ -282,10 +291,21 @@ show, one group posts `E01` while another posts `E41`, and both are the same
 episode. kishizu stores an **offset per release group**, so `[VARYG] Show - 47`
 and `[Erai-raws] Show - 07` can both resolve to episode 7.
 
-Offsets are learned either by training (confirm the parse of a few releases,
-one per numbering convention) or by `-infer`, which derives them from the
-structure of each group's numbering. Both are reviewable and resettable per
-show in the UI.
+Offsets are learned either by training or by `-infer`, which derives them
+from the structure of each group's numbering. Both are reviewable and
+resettable per show in the UI.
+
+Groups also disagree about **season numbers**: one writes Tougen Anki's second
+arc as `S02`, another as `S01`. Training records the season each group writes,
+and that group's releases are checked against it rather than the schedule's
+numbering.
+
+**Training** lists every release since the season started. Each line says
+whether Kishizu would download it. **Accept** a line Kishizu read correctly;
+**Reject** one it read correctly that you never want (a dub, 480p, a batch).
+Rejecting a line Kishizu *would* download opens the detailed correction, since
+it must have misread something. Releases none of the show's names match, but
+published soon after an episode aired, are listed underneath as guesses.
 
 Training teaches the per-group episode offset and the title vocabulary — a
 mapping from tokens in a release title to canonical values, so every future
@@ -301,11 +321,17 @@ yet aired appears as *upcoming*.
 
 ### Season end
 
-The schedule page's own status decides when a season is over. When it reports
-*Finished*, the show stops polling and moves to the **Complete** section of the
-UI. A watch signal picks this up within seconds of you finishing the last
-episode; the daily refresh covers shows nobody is watching. A show on hiatus
-keeps polling.
+A show is complete when the schedule page reports *Finished* **and** every
+released episode has a download. Then it stops polling and moves to the
+**Complete** section of the UI. A finished season still missing an episode keeps
+hunting for it. A show on hiatus keeps polling.
+
+## Decision record
+
+Kishizu keeps a record of every search it sent, every release it saw and why it
+did or did not download it, for seven days, in the `journal` table of its
+database. Nothing alerts from it; it is there to answer "why didn't that
+download?".
 
 ## Episode states
 
@@ -317,7 +343,7 @@ keeps polling.
 | *ready to watch* | On disk, waiting for you. |
 | *missing* | Was on disk and is not now. Needs a decision: re-grab or mark watched. |
 | *no release found* | The 72-hour window closed with nothing grabbed. |
-| *up to date* | Watched or deleted. |
+| *up to date* | Nothing owed: every released episode has a download. |
 
 ## Adopting a finished season
 

@@ -155,7 +155,14 @@ func (r *Reconciler) Reconcile() error {
 		trustRaw := sh.Source == store.SourceSeaDex
 		var unresolved []string
 		for _, f := range files {
-			num, ok := episodeOf(f, offsets, trustRaw)
+			// The episode's own record comes first: kishizu knows which
+			// release it handed off for each episode, and a file named after
+			// that release is that episode. Re-reading the number from the
+			// filename is the fallback, for files named otherwise.
+			num, ok := byReleaseTitle(f, inFlight)
+			if !ok {
+				num, ok = episodeOf(f, offsets, trustRaw)
+			}
 			if !ok {
 				unresolved = append(unresolved, f)
 				debug.Log("%s: cannot resolve episode from %q", sh.CanonicalName, filepath.Base(f))
@@ -360,6 +367,34 @@ func episodeOf(path string, offsets map[string]int, trustRaw bool) (int, bool) {
 
 // lookupOffset finds a group's offset, tolerating the punctuation differences
 // release groups use interchangeably ("Erai-raws" vs "Erai_raws").
+// byReleaseTitle finds the in-flight episode whose grabbed release a file is
+// named after. Only an unambiguous answer counts.
+func byReleaseTitle(file string, inFlight map[int]*store.Episode) (int, bool) {
+	base := release.Normalise(stripVideoExt(filepath.Base(file)))
+	if base == "" {
+		return 0, false
+	}
+	found, n := 0, 0
+	for num, ep := range inFlight {
+		t := release.Normalise(stripVideoExt(ep.ReleaseTitle))
+		if t != "" && t == base {
+			found, n = num, n+1
+		}
+	}
+	return found, n == 1
+}
+
+// stripVideoExt removes a video file extension. Only known ones: a release
+// title like "... H.264-VARYG" has a dot that is not an extension.
+func stripVideoExt(name string) string {
+	for _, ext := range []string{".mkv", ".mp4", ".avi", ".m4v", ".webm"} {
+		if strings.HasSuffix(strings.ToLower(name), ext) {
+			return name[:len(name)-len(ext)]
+		}
+	}
+	return name
+}
+
 func lookupOffset(group string, offsets map[string]int) (int, bool) {
 	if v, ok := offsets[group]; ok {
 		return v, true
