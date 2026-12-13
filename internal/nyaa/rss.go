@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/xml"
 	"fmt"
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"io"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,32 +128,19 @@ func (c *Client) FeedURL(alias string) string {
 		"&q=" + url.QueryEscape(alias)
 }
 
-// FeedURLsFor returns candidate feed URLs for a show, broadest first.
+// FeedURLsFor returns the feed URLs for a show, broadest first.
 //
-// A single query is not enough: Nyaa's search is a plain substring match, so
-// a long specific name excludes groups that write the title differently —
-// searching the full canonical name of a Bleach season returned 28 items and
-// missed VARYG entirely, while a shorter alias returned 75 including 14
-// VARYG releases.
+// A single query is not enough: Nyaa requires every word of a query to be in
+// the title, so a long specific name misses groups that write the title
+// differently. The queries come from names.Searches, which adds the show's
+// name without its season and without its subtitle, and strips the
+// characters Nyaa reads as operators.
 //
 // Callers should merge the results, deduplicating on infohash.
 func (c *Client) FeedURLsFor(canonical string, aliases []string) []string {
 	var out []string
-	seen := map[string]bool{}
-	add := func(q string) {
-		q = strings.TrimSpace(q)
-		if q == "" || seen[q] {
-			return
-		}
-		seen[q] = true
+	for _, q := range names.Searches(append([]string{canonical}, aliases...)) {
 		out = append(out, c.FeedURL(q))
-	}
-	// Shortest alias first: broader queries match more groups.
-	cands := append([]string{}, aliases...)
-	cands = append(cands, canonical)
-	sort.Slice(cands, func(i, j int) bool { return len(cands[i]) < len(cands[j]) })
-	for _, c := range cands {
-		add(c)
 	}
 	return out
 }

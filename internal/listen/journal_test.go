@@ -64,7 +64,7 @@ func TestJournalRecordsWhy(t *testing.T) {
 		got[e.Kind+"|"+e.Title+e.Subject] = e.Outcome + ": " + e.Detail
 	}
 	want := map[string]string{
-		"search|Tomb Raider King": ": 3 results",
+		"search|Tomb Raider King":                                   ": 3 results",
 		"release|[ToonsHub] Tomb Raider King S01E09 1080p WEB-DLh0": "downloaded: ",
 		"release|[Other] Something Else - 03 [1080p]h2":             "skip: not this show",
 	}

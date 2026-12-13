@@ -8,6 +8,11 @@ import (
 // JournalRetention is how long the decision record is kept.
 const JournalRetention = 7 * 24 * time.Hour
 
+// JournalFound is the record's line saying how many releases the last search
+// found for a show. The card reads it: a show none of whose names find
+// anything once it is airing says so.
+const JournalFound = "found on Nyaa"
+
 // JournalEntry is one line of the decision record.
 type JournalEntry struct {
 	ShowID  int64
@@ -78,4 +83,21 @@ func (s *Store) JournalFor(showID int64) ([]JournalEntry, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// JournalEntryFor returns one entry, or nil when there is none.
+func (s *Store) JournalEntryFor(showID int64, kind, subject string) *JournalEntry {
+	var e JournalEntry
+	var title, outcome, detail, first, last sql.NullString
+	var ep sql.NullInt64
+	err := s.db.QueryRow(`SELECT show_id, kind, subject, title, episode, outcome, detail, times, first_at, last_at
+		FROM journal WHERE show_id = ? AND kind = ? AND subject = ?`, showID, kind, subject).
+		Scan(&e.ShowID, &e.Kind, &e.Subject, &title, &ep, &outcome, &detail, &e.Times, &first, &last)
+	if err != nil {
+		return nil
+	}
+	e.Title, e.Outcome, e.Detail = title.String, outcome.String, detail.String
+	e.Episode = int(ep.Int64)
+	e.FirstAt, e.LastAt = derefTime(parseTime(first)), derefTime(parseTime(last))
+	return &e
 }

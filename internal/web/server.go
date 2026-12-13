@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"html/template"
 	"log"
 	"net/http"
@@ -170,6 +171,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/shows/preview", s.handlePreviewShow)
 	// Removing a show, for when a season ends or was added by mistake.
 	mux.HandleFunc("DELETE /api/shows", s.handleDeleteShow)
+	// A show's names: what it is searched for and matched by.
+	mux.HandleFunc("GET /api/shows/{id}/names", s.handleNames)
+	mux.HandleFunc("POST /api/shows/{id}/names", s.handleAddName)
+	mux.HandleFunc("DELETE /api/shows/{id}/names", s.handleRemoveName)
 	mux.HandleFunc("POST /api/train/start", s.handleTrainStart)
 	mux.HandleFunc("GET /api/train/state", s.handleTrainState)
 	mux.HandleFunc("POST /api/train/commit", s.handleTrainCommit)
@@ -1358,19 +1363,26 @@ func (s *Server) handleDeleteShow(w http.ResponseWriter, r *http.Request) {
 }
 
 type showJSON struct {
-	ID      int64          `json:"id"`
-	Name    string         `json:"name"`
-	Next    int            `json:"next"`
-	Aliases []string       `json:"aliases"`
-	Offsets map[string]int `json:"offsets"`
-	Trained bool           `json:"trained"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Display is the name to show: the stored name cleaned of the schedule
+	// site's page suffix and its "(English)" half. Name stays the identity.
+	Display string `json:"display"`
+	// NotFound is true when the show is airing and the last search, across
+	// all of its names, found no release of it.
+	NotFound bool           `json:"not_found"`
+	Next     int            `json:"next"`
+	Aliases  []string       `json:"aliases"`
+	Offsets  map[string]int `json:"offsets"`
+	Trained  bool           `json:"trained"`
 	// Adopted is true for a finished season taken from releases.moe. Such a
 	// show is never trained and never polled, so the UI suppresses both
 	// controls: training does not apply to it.
 	Adopted bool `json:"adopted"`
-	// Finished is true when the schedule's Status field says the season has
-	// ended. The UI files such a show under Complete and the listener stops
-	// polling it.
+	// Finished is true when the season is complete: the schedule says it has
+	// ended and every released episode has a download. The UI files such a
+	// show under Complete. A finished season still owed an episode is not
+	// complete, and stays under Airing while it is hunted.
 	Finished bool `json:"finished"`
 	// ImageURL is the season's cover art from the schedule, empty when unknown.
 	ImageURL string `json:"image_url"`
@@ -1424,8 +1436,12 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) {
 			Offsets:  offsets,
 			Trained:  len(offsets) > 0,
 			Adopted:  sh.Source == store.SourceSeaDex,
-			Finished: sh.Finished(),
+			Finished: sh.Finished() && !s.st.Owed(sh.ID, time.Now()),
 			ImageURL: s.imageFor(sh),
+			Display:  displayName(sh.CanonicalName),
+		}
+		if e := s.st.JournalEntryFor(sh.ID, "show", store.JournalFound); e != nil && e.Outcome == "none" {
+			j.NotFound = true
 		}
 		// The air line renders the site's countdown verbatim: it is a fact
 		// about the season regardless of where kishizu's work is. The card's
@@ -1487,6 +1503,14 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) {
 		out = append(out, j)
 	}
 	writeJSON(w, out)
+}
+
+// displayName is the first clean name inside a stored one.
+func displayName(stored string) string {
+	if c := names.Clean(stored); len(c) > 0 {
+		return c[0]
+	}
+	return stored
 }
 
 // imageFor resolves a show's cover art to a locally cached file when the

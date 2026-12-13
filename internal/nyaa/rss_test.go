@@ -168,15 +168,21 @@ func TestFeedURLIsPerShow(t *testing.T) {
 func TestFeedURLsForOrdersBroadestFirst(t *testing.T) {
 	got := NewDefault().FeedURLsFor("BLEACH: Thousand-Year Blood War - The Calamity",
 		[]string{"Bleach S17", "BLEACH Sennen Kessen Hen"})
-	if len(got) != 3 {
-		t.Fatalf("got %d urls, want 3", len(got))
+	// Broadest first: the name with its season and subtitle removed.
+	if !strings.Contains(got[0], "q=BLEACH&") && !strings.HasSuffix(got[0], "q=BLEACH") && !strings.HasSuffix(got[0], "q=Bleach") {
+		t.Errorf("first url = %q, want the bare title", got[0])
 	}
-	// Shortest first.
-	if !strings.Contains(got[0], "Bleach+S17") {
-		t.Errorf("first url = %q, want the shortest alias", got[0])
-	}
-	if !strings.Contains(got[2], "Thousand-Year") {
-		t.Errorf("last url = %q, want the canonical name", got[2])
+	want := []string{"Bleach+S17", "BLEACH+Sennen+Kessen+Hen", "Thousand-Year+Blood+War"}
+	for _, w := range want {
+		found := false
+		for _, u := range got {
+			if strings.Contains(u, w) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no query containing %q in %q", w, got)
+		}
 	}
 }
 

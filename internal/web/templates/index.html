@@ -555,6 +555,26 @@
   </div>
 </div>
 
+<!-- A show's names: what Nyaa is searched for, and what each search found. -->
+<div class="modal-backdrop hidden" id="names-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span id="names-heading">Names</span>
+      <button class="btn ghost" id="btn-names-close">Close</button>
+    </div>
+    <p class="hint">Kishizu searches Nyaa with these names, and with each one's season and subtitle taken off. Add a name a release group uses if a show isn't being found.</p>
+    <div class="modal-scroll">
+      <div id="names-list"></div>
+      <div class="fields" style="grid-template-columns:1fr auto;margin-top:12px">
+        <div><input id="names-add" placeholder="Another name for this show"></div>
+        <div><button class="btn" id="btn-names-add">Add</button></div>
+      </div>
+      <div class="field-error" id="names-error"></div>
+      <div class="offsets" id="names-searches"></div>
+    </div>
+  </div>
+</div>
+
 <!-- Training is scoped to a show and opened from that show's row. 
      It renders as a modal overlay: grading means comparing against the show
      list, which an inline panel would push out of view. -->
@@ -1392,6 +1412,7 @@ function card(s) {
   // Offering Train here would be a button that cannot do anything.
   if (!s.adopted) {
     acts += `<button data-act="train" data-id="${s.id}">Train</button>`;
+    acts += `<button data-act="names" data-id="${s.id}">Names</button>`;
   }
   acts += `<button class="danger" data-act="remove" data-id="${s.id}">Remove</button>`;
 
@@ -1404,6 +1425,10 @@ function card(s) {
   const untrained = (s.trained || s.adopted || st === 'needs training' || st === 'upcoming') ? ''
     : ' &middot; <span class="untrained">untrained</span>';
 
+  // Airing, and the last search found nothing under any of its names.
+  const notFound = s.not_found && st !== 'upcoming' && st !== 'complete'
+    ? ' &middot; <span class="untrained">none of its names find it on Nyaa</span>' : '';
+
   // Art comes from the show page at add time, so even an unaired show has a
   // poster. The placeholder keeps rows aligned when one genuinely has none.
   const art = s.image_url
@@ -1414,12 +1439,58 @@ function card(s) {
   <div class="row" id="row-${s.id}">
     ${art}
     <div>
-      <div class="name" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</div>
-      <div class="sub">${air}${untrained}</div>
+      <div class="name" title="${escapeHtml(s.display || s.name)}">${escapeHtml(s.display || s.name)}</div>
+      <div class="sub">${air}${untrained}${notFound}</div>
     </div>
     <span class="st ${cls}"><span class="dot"></span>${escapeHtml(st)}${dlLink}</span>
     <span class="acts">${acts}</span>
   </div>`;
+}
+
+// ── names ─────────────────────────────────────────────────────────────────
+let namesShow = null;
+
+async function openNames(id, title) {
+  namesShow = id;
+  el('names-heading').textContent = title;
+  el('names-add').value = '';
+  fieldError('names-error', '');
+  show('names-modal', true);
+  await loadNames();
+}
+
+async function loadNames() {
+  try {
+    const r = await api(`/api/shows/${namesShow}/names`);
+    el('names-list').innerHTML = r.names.map(n => `
+      <div class="row" style="grid-template-columns:1fr auto">
+        <div><div class="name">${escapeHtml(n.name)}</div>
+          <div class="sub">${n.source === 'manual' ? 'added by you' : 'from ' + escapeHtml(n.source)}</div></div>
+        <span class="acts"><button data-act="remove-name" data-name="${escapeHtml(n.name)}">Remove</button></span>
+      </div>`).join('');
+    const rows = r.searches.map(q =>
+      `<code>${escapeHtml(q.query)}</code> ${q.result ? '· ' + escapeHtml(q.result) : '· not searched yet'}`);
+    el('names-searches').innerHTML = 'Searches sent to Nyaa:<br>' + rows.join('<br>') +
+      (r.found ? `<br><br>Last check: ${escapeHtml(r.found)}.` : '');
+  } catch (e) { fieldError('names-error', e.message); }
+}
+
+async function addName() {
+  const name = el('names-add').value.trim();
+  if (!name) return;
+  try {
+    await api(`/api/shows/${namesShow}/names`, { name });
+    el('names-add').value = '';
+    fieldError('names-error', '');
+    await loadNames();
+  } catch (e) { fieldError('names-error', e.message); }
+}
+
+async function removeName(name) {
+  try {
+    await api(`/api/shows/${namesShow}/names`, { name }, 'DELETE');
+    await loadNames();
+  } catch (e) { fieldError('names-error', e.message); }
 }
 
 // Local time in the browser, with a coarse relative hint next to it.
@@ -1886,6 +1957,12 @@ function wireActions() {
       case 'train':
         if (s) openTrain(s.id);
         break;
+      case 'names':
+        if (s) openNames(s.id, s.display || s.name);
+        break;
+      case 'remove-name':
+        removeName(t.dataset.name);
+        break;
       case 'remove':
         if (s) removeShow(s.id, s.name);
         break;
@@ -1938,6 +2015,9 @@ function wireActions() {
   el('btn-start-first').onclick = () => chooseStart('first');
   el('btn-start-next').onclick = () => chooseStart('next');
   el('btn-start-cancel').onclick = closeStartChoice;
+  el('btn-names-close').onclick = () => show('names-modal', false);
+  el('btn-names-add').onclick = addName;
+  el('names-add').addEventListener('keydown', e => { if (e.key === 'Enter') addName(); });
   el('btn-settings-open').onclick = openSettings;
   el('btn-settings-close').onclick = closeSettings;
   el('btn-settings-save').onclick = saveSettings;

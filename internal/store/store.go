@@ -429,6 +429,37 @@ func (s *Store) AddAliasFrom(showID int64, alias, source string) error {
 	return err
 }
 
+// Alias is one stored name with where it came from.
+type Alias struct {
+	Name   string
+	Source string
+}
+
+// AliasesOf returns a show's stored names with their provenance, oldest first.
+func (s *Store) AliasesOf(showID int64) ([]Alias, error) {
+	rows, err := s.db.Query(`SELECT name, source FROM alias WHERE show_id = ? ORDER BY id`, showID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Alias
+	for rows.Next() {
+		var a Alias
+		if err := rows.Scan(&a.Name, &a.Source); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// RemoveAlias deletes one stored name. The canonical name is not an alias
+// row's to remove: it is the show's identity and stays.
+func (s *Store) RemoveAlias(showID int64, name string) error {
+	_, err := s.db.Exec(`DELETE FROM alias WHERE show_id = ? AND name = ?`, showID, name)
+	return err
+}
+
 // LearnVocabulary records that a title token means a canonical value.
 //
 // Both halves are required: the canonical value alone tells us the answer but

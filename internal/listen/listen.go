@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Ebonhawk3829/kishizu/internal/adapt"
@@ -261,8 +262,12 @@ func (l *Listener) PollShow(ctx context.Context, sh *store.Show) ([]Decision, er
 	}
 
 	var out []Decision
+	found := 0
 	for _, it := range items {
 		d := l.evaluate(sh, m, it)
+		if !strings.HasPrefix(d.Reason, reasonNotShow) {
+			found++
+		}
 		// Every decision is logged in debug mode, including the rejections.
 		// "Why was this not grabbed" is the question a live run always asks,
 		// and the reason is already computed — it just needs surfacing.
@@ -275,8 +280,17 @@ func (l *Listener) PollShow(ctx context.Context, sh *store.Show) ([]Decision, er
 		}
 		out = append(out, d)
 	}
+	outcome := "some"
+	if found == 0 {
+		outcome = "none"
+	}
+	l.note(sh.ID, "show", store.JournalFound, "", 0, outcome,
+		fmt.Sprintf("%d of %d results were this show", found, len(items)))
 	return out, nil
 }
+
+// reasonNotShow prefixes the reason for a release that is a different show.
+const reasonNotShow = "not this show"
 
 // note writes one line to the decision record. Best-effort: the record
 // explains decisions after the fact and must never stop one being made.
@@ -325,7 +339,7 @@ func (l *Listener) evaluate(sh *store.Show, m *adapt.Show, it nyaa.Item) Decisio
 	// 2. Match against the show.
 	res := match.Match(m, it.Title)
 	if !res.Matched {
-		d.Reason = "not this show: " + res.Reason
+		d.Reason = reasonNotShow + ": " + res.Reason
 		return d
 	}
 	d.Episode = res.Episode

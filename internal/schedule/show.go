@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"io"
 	"net/http"
 	"regexp"
@@ -258,6 +259,11 @@ func ParseShow(r io.Reader, slug string) (*Show, error) {
 		title := text(t)
 		if i := strings.LastIndex(title, "|"); i > 0 {
 			title = strings.TrimSpace(title[:i])
+		}
+		// The site's title has grown a suffix and a combined
+		// "Romaji (English)" form; the first clean name is the show's own.
+		if c := names.Clean(title); len(c) > 0 {
+			title = c[0]
 		}
 		sh.Title = title
 	}

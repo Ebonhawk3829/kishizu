@@ -14,6 +14,7 @@ package adapt
 
 import (
 	"github.com/Ebonhawk3829/kishizu/internal/match"
+	"github.com/Ebonhawk3829/kishizu/internal/names"
 	"github.com/Ebonhawk3829/kishizu/internal/release"
 	"github.com/Ebonhawk3829/kishizu/internal/store"
 )
@@ -59,11 +60,15 @@ func (s *Show) CanonicalName() string { return s.sh.CanonicalName }
 // whole point: release names are written by strangers and never match a
 // canonical name exactly. The watch signal resolves by exact filename
 // instead, because kishizu wrote the file itself and needs no inference.
+//
+// Names are cleaned first (see names.Clean): a stored "Romaji (English)" pair
+// or a name carrying the schedule site's page suffix matches nothing as it
+// stands, but each half matches well.
 func (s *Show) Aliases() []string {
 	if len(s.sh.Aliases) > 0 {
-		return s.sh.Aliases
+		return names.CleanAll(append(append([]string{}, s.sh.Aliases...), s.sh.CanonicalName))
 	}
-	return []string{s.sh.CanonicalName}
+	return names.CleanAll([]string{s.sh.CanonicalName})
 }
 
 // GroupOffsets returns the offset for every known group. The matcher needs the
