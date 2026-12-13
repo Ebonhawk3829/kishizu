@@ -129,6 +129,7 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 		// hiatus has no countdown either, and must keep polling.
 		if sh.Finished() {
 			debug.Log("%s: schedule says finished, not polling", sh.CanonicalName)
+			l.note(sh.ID, "show", "not polled: schedule says finished", "", 0, "", "")
 			continue
 		}
 
@@ -151,6 +152,7 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 			// either way.
 			if !l.isTrained(sh) {
 				debug.Log("%s: untrained, not polling", sh.CanonicalName)
+				l.note(sh.ID, "show", "not polled: no group taught yet", "", 0, "", "")
 				// Episode 1 has aired (a state past up-to-date exists, or the
 				// anchor's air time has passed), so there is something to hunt
 				// — the show just cannot hunt yet. That is worth a signal; an
@@ -165,7 +167,9 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 		}
 		if anchor == nil && l.isTrained(sh) {
 			out[sh] = legacy
+			continue
 		}
+		l.note(sh.ID, "show", "not polled: nothing due", "", 0, "", "")
 	}
 	return out
 }
@@ -218,7 +222,16 @@ func (l *Listener) hasAired(eps []*store.Episode, anchor *time.Time, now time.Ti
 // differently. Results are merged and deduplicated on infohash.
 func (l *Listener) PollShow(ctx context.Context, sh *store.Show) ([]Decision, error) {
 	urls := l.indexer.FeedURLsFor(sh.CanonicalName, sh.Aliases)
-	items, failed, err := l.indexer.FetchAll(ctx, urls)
+	items, results, err := l.indexer.FetchReport(ctx, urls)
+	failed := 0
+	for _, r := range results {
+		detail := fmt.Sprintf("%d results", r.Count)
+		if r.Err != nil {
+			failed++
+			detail = "failed: " + r.Err.Error()
+		}
+		l.note(sh.ID, "search", r.Query, "", 0, "", detail)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -242,9 +255,34 @@ func (l *Listener) PollShow(ctx context.Context, sh *store.Show) ([]Decision, er
 		// and the reason is already computed — it just needs surfacing.
 		debug.Trace(fmt.Sprintf("%s ep%d %s", sh.CanonicalName, d.Episode, truncate(it.Title, 60)),
 			map[bool]string{true: "GRAB", false: "skip"}[d.Grab]+": "+d.Reason)
+		// A release already acted on keeps the record of what was done with
+		// it; re-noting it as "already seen" every poll would overwrite that.
+		if d.Reason != reasonSeen {
+			l.noteRelease(d, map[bool]string{true: "eligible", false: "skip"}[d.Grab], d.Reason)
+		}
 		out = append(out, d)
 	}
 	return out, nil
+}
+
+// note writes one line to the decision record. Best-effort: the record
+// explains decisions after the fact and must never stop one being made.
+func (l *Listener) note(showID int64, kind, subject, title string, ep int, outcome, detail string) {
+	if err := l.st.Journal(showID, kind, subject, title, ep, outcome, detail); err != nil {
+		debug.Log("journal: %v", err)
+	}
+}
+
+// reasonSeen is the skip reason for a release already acted on.
+const reasonSeen = "already seen"
+
+// noteRelease records what was decided about one release.
+func (l *Listener) noteRelease(d Decision, outcome, why string) {
+	key := d.Item.InfoHash
+	if key == "" {
+		key = d.Item.Title
+	}
+	l.note(d.ShowID, "release", key, d.Item.Title, d.Episode, outcome, why)
 }
 
 // truncate shortens a title for logging.
@@ -267,7 +305,7 @@ func (l *Listener) evaluate(sh *store.Show, m *adapt.Show, it nyaa.Item) Decisio
 		d.Reason = fmt.Sprintf("seen check: %v", err)
 		return d
 	} else if seen {
-		d.Reason = "already seen"
+		d.Reason = reasonSeen
 		return d
 	}
 
@@ -468,7 +506,17 @@ func (l *Listener) FilterPreferences(decisions []Decision) []Decision {
 		}
 	}
 	for _, ds := range byShow {
-		out = append(out, l.Best(ds)...)
+		best := l.Best(ds)
+		chosen := map[string]bool{}
+		for _, d := range best {
+			chosen[d.Item.InfoHash+d.Item.Title] = true
+		}
+		for _, d := range ds {
+			if !chosen[d.Item.InfoHash+d.Item.Title] {
+				l.noteRelease(d, "skip", "another release was preferred for this episode")
+			}
+		}
+		out = append(out, best...)
 	}
 	return out
 }
@@ -480,5 +528,6 @@ func (l *Listener) MarkGrabbed(d Decision) error {
 	if err := l.st.MarkSeen(d.Item.InfoHash, d.ShowID, d.Episode, store.SeenGrab); err != nil {
 		return err
 	}
+	l.noteRelease(d, "downloaded", "handed to the downloader: "+d.Reason)
 	return l.st.UpsertEpisode(d.ShowID, d.Episode, episode.Downloading, d.Item.InfoHash, d.Item.Title)
 }

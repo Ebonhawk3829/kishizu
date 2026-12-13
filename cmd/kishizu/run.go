@@ -372,6 +372,10 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 		case <-weekly.C:
 			refreshTimetable()
 		case <-sweep.C:
+			// The decision record keeps seven days.
+			if _, err := st.PruneJournal(time.Now()); err != nil {
+				log.Printf("journal prune: %v", err)
+			}
 			// Finalise finished downloads and delete watched ones.
 			if !dryRun {
 				if err := rec.Reconcile(); err != nil {

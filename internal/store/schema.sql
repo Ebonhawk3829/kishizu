@@ -159,3 +159,30 @@ CREATE TABLE IF NOT EXISTS preference (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- The decision record: what kishizu saw and why it did or did not act, kept
+-- for seven days. It exists so "why didn't it download?" has an answer that
+-- comes from what happened rather than from guesswork. Nothing reads it to
+-- make a decision; it is written alongside the decisions and pruned daily.
+--
+-- One row per (show, kind, subject), updated in place: a release seen on
+-- every 3-minute poll is one row with a count, not 480 rows a day.
+--   kind 'release' - subject is the infohash; outcome grab|skip and the reason
+--   kind 'search'  - subject is the query sent to the indexer; detail is the
+--                    result count or the error
+--   kind 'show'    - subject is a short key; a show-level fact such as
+--                    "not polled: untrained"
+CREATE TABLE IF NOT EXISTS journal (
+    show_id   INTEGER NOT NULL,
+    kind      TEXT    NOT NULL,
+    subject   TEXT    NOT NULL,
+    title     TEXT,
+    episode   INTEGER,
+    outcome   TEXT,
+    detail    TEXT,
+    times     INTEGER NOT NULL DEFAULT 1,
+    first_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (show_id, kind, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_journal_last ON journal(last_at);

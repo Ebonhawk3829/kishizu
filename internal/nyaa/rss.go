@@ -169,15 +169,37 @@ func (c *Client) FeedURLsFor(canonical string, aliases []string) []string {
 // The error is non-nil only when every feed failed. Partial failures are
 // reported through failed, so a caller that wants to be strict can be.
 func (c *Client) FetchAll(ctx context.Context, urls []string) (items []Item, failed int, err error) {
+	items, results, err := c.FetchReport(ctx, urls)
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+		}
+	}
+	return items, failed, err
+}
+
+// FeedResult is what one feed returned: how many items, or why it failed.
+// Kept per feed so the decision record can say which query found what.
+type FeedResult struct {
+	URL   string
+	Query string
+	Count int
+	Err   error
+}
+
+// FetchReport is FetchAll with a per-feed account of what each returned.
+func (c *Client) FetchReport(ctx context.Context, urls []string) (items []Item, results []FeedResult, err error) {
 	seen := map[string]bool{}
 	var out []Item
+	failed := 0
 	for _, u := range urls {
 		// A cancelled context abandons the whole batch: there is no point
 		// fetching the remaining feeds of a poll that is being shut down.
 		if err := ctx.Err(); err != nil {
-			return out, failed, err
+			return out, results, err
 		}
 		got, err := c.Fetch(ctx, u)
+		results = append(results, FeedResult{URL: u, Query: QueryOf(u), Count: len(got), Err: err})
 		if err != nil {
 			failed++
 			// One bad query should not lose the rest.
@@ -196,9 +218,18 @@ func (c *Client) FetchAll(ctx context.Context, urls []string) (items []Item, fai
 		}
 	}
 	if failed > 0 && failed == len(urls) {
-		return out, failed, fmt.Errorf("all %d feeds failed", failed)
+		return out, results, fmt.Errorf("all %d feeds failed", failed)
 	}
-	return out, failed, nil
+	return out, results, nil
+}
+
+// QueryOf extracts the search query from a feed URL, for the record.
+func QueryOf(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	return u.Query().Get("q")
 }
 
 // Fetch retrieves and parses a feed.
