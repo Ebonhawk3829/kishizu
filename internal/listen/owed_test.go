@@ -82,3 +82,35 @@ func TestReleaseFromBeforeSeasonIsRejected(t *testing.T) {
 		t.Error("release from four months before the season was grabbed")
 	}
 }
+
+// A show with no air dates yet is upcoming: never announced as needing
+// training, however often the due check runs (v1.6.0 pinged all of them).
+func TestUnscheduledShowIsNotAnnounced(t *testing.T) {
+	st := testStore(t)
+	sh, _ := st.CreateShow("Kagurabachi", []string{"Kagurabachi"})
+	_ = st.SetAiringStatus(sh.ID, "Upcoming")
+	l := New(st, nil)
+	pinged := 0
+	l.OnUntrained = func(string) { pinged++ }
+	for i := 0; i < 3; i++ {
+		if due(t, l, sh.ID) {
+			t.Fatal("unscheduled untrained show is due")
+		}
+	}
+	if pinged != 0 {
+		t.Errorf("pinged %d times for a show with no air dates", pinged)
+	}
+	// Even with a stray episode row left by v1.6.0.
+	_ = st.StampExposure(sh.ID, 1)
+	if due(t, l, sh.ID) || pinged != 0 {
+		t.Errorf("stray row made it due (pinged %d)", pinged)
+	}
+	if n, at, _ := st.NextEpisode(sh.ID); at != nil {
+		t.Errorf("anchor %d at %v: exposure read as an air time", n, at)
+	}
+	// Trained, it keeps the slow safety-net poll.
+	_ = st.SetGroupOffset(sh.ID, "SubsPlease", 0, "training")
+	if !due(t, l, sh.ID) {
+		t.Error("trained unscheduled show lost its legacy poll")
+	}
+}

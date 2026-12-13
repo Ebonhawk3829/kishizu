@@ -128,11 +128,25 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 			l.note(sh.ID, "show", "not polled: complete", "", 0, "", "")
 			continue
 		}
+		// No air dates at all: nothing can be said about what has aired, so
+		// nothing is owed and nothing is announced. A trained show is still
+		// polled on the slow legacy interval, as a safety net; an untrained
+		// one waits quietly — it is upcoming, not in need of training.
+		if _, known := l.st.Released(sh.ID, now); !known {
+			if l.isTrained(sh) {
+				out[sh] = legacy
+			} else {
+				l.note(sh.ID, "show", "not polled: no air dates yet", "", 0, "", "")
+			}
+			continue
+		}
 		// The episode the hunt is on must have a row to be seen below. The
 		// refresh creates one when the countdown moves, but a download landing
-		// moves it too.
-		if err := l.st.MaterialiseAnchorEpisode(sh.ID); err != nil {
-			debug.Log("due shows: %s: %v", sh.CanonicalName, err)
+		// moves it too. Only an episode that has aired is given one.
+		if l.st.Owed(sh.ID, now) {
+			if err := l.st.MaterialiseAnchorEpisode(sh.ID); err != nil {
+				debug.Log("due shows: %s: %v", sh.CanonicalName, err)
+			}
 		}
 		eps, err := l.st.EpisodesForShow(sh.ID)
 		if err != nil {

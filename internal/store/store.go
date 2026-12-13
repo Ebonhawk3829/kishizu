@@ -765,9 +765,15 @@ func (s *Store) NextEpisode(showID int64) (int, *time.Time, error) {
 		n = progress
 		at = s.cachedAirTime(showID, n)
 		// The window opens no earlier than exposure: a stale air time must
-		// not close a window that never got to open.
-		if exp := s.exposureTime(showID, n); exp != nil && (at == nil || exp.After(*at)) {
-			at = exp
+		// not close a window that never got to open. Only for an episode the
+		// schedule says has aired (it is before the site's cursor): with no
+		// schedule point, an exposure stamp is not evidence of anything
+		// airing, and reading it as an air time announced unaired shows as
+		// needing training.
+		if siteN > 0 {
+			if exp := s.exposureTime(showID, n); exp != nil && (at == nil || exp.After(*at)) {
+				at = exp
+			}
 		}
 	}
 	if n <= 0 {
