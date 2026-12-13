@@ -46,9 +46,13 @@ type Candidate struct {
 
 // Session is one training run for one show.
 type Session struct {
-	st   *store.Store
-	show *store.Show
-	m    *match.MemShow // working model, refit as answers arrive
+	// AnySeason shows releases whose season label disagrees with the
+	// schedule's. Set when the candidates are already limited to this
+	// season's dates.
+	AnySeason bool
+	st        *store.Store
+	show      *store.Show
+	m         *match.MemShow // working model, refit as answers arrive
 
 	TargetEp int
 	Asked    map[string]bool
@@ -258,9 +262,14 @@ func (s *Session) Propose(items []nyaa.Item, n int) []Candidate {
 			continue
 		}
 
-		// Any season label: a group that numbers the season differently
-		// from the schedule must be shown to be taught.
-		res := match.MatchAnySeason(s.m, it.Title)
+		// Any season label, when the season's dates keep earlier seasons out:
+		// a group that numbers the season differently from the schedule must
+		// be shown to be taught. Without dates, an old season's releases
+		// would flood the list, so the schedule's number is held to.
+		res := match.Match(s.m, it.Title)
+		if s.AnySeason {
+			res = match.MatchAnySeason(s.m, it.Title)
+		}
 		if !res.Matched {
 			continue
 		}

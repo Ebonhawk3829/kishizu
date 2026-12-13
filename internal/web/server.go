@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Ebonhawk3829/kishizu/internal/names"
+	"github.com/Ebonhawk3829/kishizu/internal/quality"
 	"html/template"
 	"log"
 	"net/http"
@@ -86,6 +87,20 @@ type Server struct {
 	// publishes. Wired by main to the same logic the daily refresh runs;
 	// nil means the hook is unavailable and watch signals skip it.
 	refreshShow func(showID int64)
+	// policy is the quality policy the listener applies, so training can say
+	// which lines would be downloaded. Defaults to quality.Default().
+	policy *quality.Policy
+}
+
+// SetPolicy wires the quality policy the listener uses.
+func (s *Server) SetPolicy(p *quality.Policy) { s.policy = p }
+
+// qualityPolicy returns the wired policy, or the default.
+func (s *Server) qualityPolicy() *quality.Policy {
+	if s.policy != nil {
+		return s.policy
+	}
+	return quality.Default()
 }
 
 // SetRefreshShow wires the per-show schedule refresh. Watch signals fire it

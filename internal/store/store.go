@@ -801,6 +801,29 @@ func (s *Store) cachedAirTime(showID int64, episode int) *time.Time {
 	return parseTime(at)
 }
 
+// AirTimes returns every slot the schedule has published for a show.
+func (s *Store) AirTimes(showID int64) map[int]time.Time {
+	out := map[int]time.Time{}
+	rows, err := s.db.Query(`SELECT episode, airs_at FROM air_cache WHERE show_id = ?`, showID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int
+		var at sql.NullString
+		if rows.Scan(&n, &at) == nil {
+			if t := parseTime(at); t != nil {
+				out[n] = *t
+			}
+		}
+	}
+	if n, at, err := s.SiteNextEpisode(showID); err == nil && at != nil && n > 0 {
+		out[n] = *at
+	}
+	return out
+}
+
 // CacheAirTime records a slot the schedule published: episode n airs at t.
 // The daily refresh is the only writer; a row is a fact, never an inference.
 func (s *Store) CacheAirTime(showID int64, n int, t time.Time) error {

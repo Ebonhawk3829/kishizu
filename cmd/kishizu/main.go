@@ -135,6 +135,8 @@ func runServe(st *store.Store, cfg *config.File, f *flags, indexer *nyaa.Client)
 	// Training must query the same indexer the listener polls, or offsets
 	// would be learned from releases the pipeline never sees.
 	srv.SetIndexer(indexer)
+	// Training says which lines would be downloaded, by the same rules.
+	srv.SetPolicy(buildQuality(cfg.Server.Quality))
 	// The watch handler must read the resolved config, not the raw flags:
 	// applyFlagOverrides has already merged the two, and a second handler
 	// built from flag defaults would sweep with a different keep window

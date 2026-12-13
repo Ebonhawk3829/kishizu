@@ -584,7 +584,7 @@
       <span id="train-heading">Train</span>
       <button class="btn ghost" id="btn-train-close">Close</button>
     </div>
-    <p class="hint">Releases found by searching every alias, most informative first. Confirm a parse and the list reorders — when nothing new remains, there is nothing left to teach.</p>
+    <p class="hint">Everything released this season, most informative first. <b>Accept</b> lines Kishizu read correctly. <b>Reject</b> lines it read correctly but you'd never want (dubs, 480p, batches). When nothing new remains, there is nothing left to teach.</p>
     <div class="field-error" id="train-error"></div>
     <div class="modal-scroll">
       <div id="candidates"></div>
@@ -1586,13 +1586,17 @@ function renderTrain() {
         ${(c.attrs || []).map(a =>
           `<span class="chip ${a.present ? '' : 'absent'}">${escapeHtml(a.label)} <b>${a.present ? escapeHtml(a.value) : 'absent'}</b></span>`).join('')}
       </div>
-      <div class="w" style="margin-top:6px">Confirming the parse validates every attribute above — absent ones are confirmed as absent.</div>
+      <div class="w" style="margin-top:6px">${c.would_download
+        ? 'Kishizu would download this.'
+        : `Kishizu won't download this: ${escapeHtml(c.skip_reason || 'quality rules')}.`}</div>
+      ${c.season_note ? `<div class="w" style="color:var(--warn)">${escapeHtml(c.season_note)}. Accepting teaches this group's own season number.</div>` : ''}
       ${c.episode
         ? ''
-        : '<div class="w" style="color:var(--warn)">no episode number readable — use Grade in detail and supply one</div>'}
+        : '<div class="w" style="color:var(--warn)">no episode number readable — use Correct in detail and supply one</div>'}
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         ${c.episode ? `
-          <button class="btn" data-act="accept" data-index="${c.index}">Confirm parse</button>` : ''}
+          <button class="btn" data-act="accept" data-index="${c.index}">Accept</button>
+          <button class="btn ghost" data-act="reject" data-index="${c.index}">Reject</button>` : ''}
         <button class="btn ghost" data-act="grade" data-index="${c.index}">Correct in detail</button>
       </div>
     </div>
@@ -1603,13 +1607,32 @@ function renderTrain() {
     ? 'learned offsets: ' + offs.map(([g,o]) => `<code>${escapeHtml(g)}=${o}</code>`).join(', ')
     : '';
 
+  const guesses = state.guesses || [];
+  const guessHTML = guesses.length
+    ? '<p class="hint" style="margin-top:20px">Might be this show (none of its names match, but they came out right after an episode aired). If one is, add the name it uses under Names:</p>' +
+      guesses.map(g => `<div class="cand resolved">${escapeHtml(g.title)}<div class="w">${escapeHtml(g.note)}</div></div>`).join('')
+    : '';
   const res = state.resolved || [];
-  el('resolved').innerHTML = res.length
+  el('resolved').innerHTML = guessHTML + (res.length
     ? '<p class="hint" style="margin-top:20px">resolved without asking:</p>' + res.map(c => `
       <div class="cand resolved">
         <span class="ep">ep${c.episode}</span>&nbsp;${escapeHtml(c.title)}
       </div>`).join('')
-    : '';
+    : '');
+}
+
+// Reject: "read correctly, but never download this". When the rules already
+// refuse it, rejecting is the same confirmation as accepting. When Kishizu
+// would have downloaded it, something was misread, so ask what.
+async function rejectLine(index) {
+  const c = state.candidates[index];
+  if (!c) return;
+  if (c.would_download) {
+    await gradeDetail(index);
+    fieldError('train-error', "Kishizu would download this one, so it must have misread something. Untick the detail it got wrong (for example the audio) and say what it should be.");
+    return;
+  }
+  await acceptAll(index);
 }
 
 // Confirm parse: one click. The parse is confirmed and the offset learned;
@@ -1618,6 +1641,7 @@ function renderTrain() {
 async function acceptAll(index) {
   const c = state.candidates[index];
   if (!c) return;
+  fieldError('train-error', '');
   try {
     const r = await api('/api/train/accept-all', { title: c.title });
     state = r.state;
@@ -1737,6 +1761,7 @@ function recordCorrection(key) {
 }
 
 async function submitCorrections() {
+  fieldError('train-error', '');
   const g = window._grading;
   if (!g) return;
 
@@ -1971,6 +1996,9 @@ function wireActions() {
         break;
       case 'accept':
         acceptAll(Number(t.dataset.index));
+        break;
+      case 'reject':
+        rejectLine(Number(t.dataset.index));
         break;
       case 'grade':
         gradeDetail(Number(t.dataset.index));

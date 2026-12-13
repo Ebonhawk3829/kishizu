@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Ebonhawk3829/kishizu/internal/match"
 	"github.com/Ebonhawk3829/kishizu/internal/nyaa"
@@ -78,7 +79,13 @@ func (s *Server) handleTrainStart(w http.ResponseWriter, r *http.Request) {
 	// the title differently — and learning those groups' offsets is the point
 	// of training.
 	urls := s.indexer.FeedURLsFor(sh.CanonicalName, sh.Aliases)
-	items, failed, err := s.indexer.FetchAll(r.Context(), urls)
+	items, results, err := s.indexer.FetchReport(r.Context(), urls)
+	failed := 0
+	for _, fr := range results {
+		if fr.Err != nil {
+			failed++
+		}
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("fetch feed: %w", err))
 		return
@@ -88,6 +95,13 @@ func (s *Server) handleTrainStart(w http.ResponseWriter, r *http.Request) {
 	// not know why some group is missing from the proposals.
 	if failed > 0 {
 		log.Printf("train: %s: %d of %d feeds failed", sh.CanonicalName, failed, len(urls))
+	}
+	for _, fr := range results {
+		detail := fmt.Sprintf("%d results", fr.Count)
+		if fr.Err != nil {
+			detail = "failed: " + fr.Err.Error()
+		}
+		_ = s.st.Journal(sh.ID, "search", fr.Query, "", 0, "", detail)
 	}
 	items = filterToSeason(s.st, items, sh)
 	if len(items) == 0 {
@@ -100,15 +114,16 @@ func (s *Server) handleTrainStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The episode is not chosen up front. NewSession wants a target, so use the
-	// next unwatched as a starting hint; it is overridden by whatever release
-	// the user actually confirms.
-	ep := s.st.NextUnwatched(sh.ID)
+	// first episode without a download as a starting hint; it is overridden
+	// by whatever release the user actually confirms.
+	ep := s.st.NextOwed(sh.ID)
 
 	sess, err := train.NewSession(s.st, sh, ep)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	sess.AnySeason = s.st.SeasonStart(sh.ID) != nil
 
 	s.session.mu.Lock()
 	defer s.session.mu.Unlock()
@@ -121,18 +136,26 @@ func (s *Server) handleTrainStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.trainStateLocked())
 }
 
-// filterToSeason drops releases published before this season could have had
-// any episodes. The cutoff is the show's anchor minus a week's slack for
-// early uploads and timezone slop: the anchor is the next unaired episode's
-// air time, and every episode of the season aired at a weekly cadence before
-// it. Shows with no anchor keep everything — there is nothing to anchor to,
-// and inventing a bound would be guessing.
+// trainSlack is how far before the estimated season start training looks.
+// The same slack the listener allows, so training shows exactly the releases
+// that could be downloaded.
+const trainSlack = 14 * 24 * time.Hour
+
+// filterToSeason drops releases published before this season began: the
+// whole season is shown, from episode 1 on, and nothing from an earlier one.
+// The start is estimated from every air slot the schedule has published (see
+// store.SeasonStart). Shows with no schedule keep everything — there is
+// nothing to anchor to, and inventing a bound would be guessing.
+//
+// A group that numbers this season with a carry-over offset has "episode 1"
+// uploads from months ago that parse as plausible episodes of the new season;
+// this is what keeps training from anchoring an offset to last season's file.
 func filterToSeason(st *store.Store, items []nyaa.Item, sh *store.Show) []nyaa.Item {
-	_, anchor, err := st.NextEpisode(sh.ID)
-	if err != nil || anchor == nil {
+	start := st.SeasonStart(sh.ID)
+	if start == nil {
 		return items
 	}
-	cutoff := anchor.AddDate(0, 0, -7)
+	cutoff := start.Add(-trainSlack)
 	var out []nyaa.Item
 	for _, it := range items {
 		if it.PubDate.IsZero() || !it.PubDate.Before(cutoff) {
@@ -155,6 +178,15 @@ type trainStateJSON struct {
 	// offset. Shown so the user can see the model is applying what it learned,
 	// instead of wondering why some releases never get asked about.
 	Resolved []candidateJSON `json:"resolved"`
+	// Guesses are releases none of the show's names match, published soon
+	// after one of its episodes aired. They might be this show under a name
+	// kishizu does not know; the fix is to add that name.
+	Guesses []guessJSON `json:"guesses"`
+}
+
+type guessJSON struct {
+	Title string `json:"title"`
+	Note  string `json:"note"`
 }
 
 type candidateJSON struct {
@@ -178,6 +210,14 @@ type candidateJSON struct {
 	// not. Quick accept confirms all of these, so all of them must be shown:
 	// confirmation of an unseen value is not confirmation.
 	Attrs []train.AttrValue `json:"attrs"`
+	// WouldDownload reports whether the quality rules accept this release.
+	// SkipReason says why not when they don't. Reject on a line that would
+	// download means kishizu misread something, so the UI asks what.
+	WouldDownload bool   `json:"would_download"`
+	SkipReason    string `json:"skip_reason,omitempty"`
+	// SeasonNote says when the release's season label differs from the
+	// schedule's. Accepting it teaches the group's own label.
+	SeasonNote string `json:"season_note,omitempty"`
 }
 
 func (s *Server) trainStateLocked() trainStateJSON {
@@ -192,39 +232,99 @@ func (s *Server) trainStateLocked() trainStateJSON {
 		// a normal state, not an error.
 		Candidates: []candidateJSON{},
 		Resolved:   []candidateJSON{},
+		Guesses:    []guessJSON{},
 	}
 	if s.session.show != nil {
 		st.Show = s.session.show.CanonicalName
 		st.ShowID = s.session.show.ID
 	}
 
-	// A generous list: nothing is filtered for looking confident, so the user
-	// can work down it as far as they like.
-	for i, c := range s.session.sess.Propose(s.session.items, 25) {
+	// The whole season: nothing is filtered for looking confident, so the
+	// user can work down it as far as they like.
+	for i, c := range s.session.sess.Propose(s.session.items, 500) {
 		st.Candidates = append(st.Candidates, s.candidateJSON(i, c))
 	}
 	for i, c := range s.session.sess.Resolved(s.session.items, 5) {
 		st.Resolved = append(st.Resolved, s.candidateJSON(i, c))
 	}
+	if s.session.show != nil {
+		st.Guesses = s.guesses(s.session.show, s.session.items, 15)
+	}
 	return st
+}
+
+// guessWindow is how soon after an episode airs a release counts as a guess
+// for it.
+const guessWindow = 48 * time.Hour
+
+// guesses lists releases none of the show's names match but which were
+// published within guessWindow of one of its episodes airing, newest first.
+func (s *Server) guesses(sh *store.Show, items []nyaa.Item, n int) []guessJSON {
+	airs := s.st.AirTimes(sh.ID)
+	if len(airs) == 0 {
+		return []guessJSON{}
+	}
+	m := s.session.sess.Show()
+	out := []guessJSON{}
+	for _, it := range items {
+		if it.PubDate.IsZero() {
+			continue
+		}
+		if ok, _ := match.AliasGate(m.Aliases(), it.Title); ok {
+			continue
+		}
+		best, bestEp := time.Duration(-1), 0
+		for ep, at := range airs {
+			d := it.PubDate.Sub(at)
+			if d >= 0 && d <= guessWindow && (best < 0 || d < best) {
+				best, bestEp = d, ep
+			}
+		}
+		if bestEp == 0 {
+			continue
+		}
+		out = append(out, guessJSON{Title: it.Title,
+			Note: fmt.Sprintf("published %s after episode %d aired", roundHours(best), bestEp)})
+		if len(out) >= n {
+			break
+		}
+	}
+	return out
+}
+
+func roundHours(d time.Duration) string {
+	h := int(d.Hours() + 0.5)
+	if h < 1 {
+		return fmt.Sprintf("%d min", int(d.Minutes()+0.5))
+	}
+	if h == 1 {
+		return "1 hour"
+	}
+	return fmt.Sprintf("%d hours", h)
 }
 
 func (s *Server) candidateJSON(i int, c train.Candidate) candidateJSON {
 	r := release.Parse(c.Item.Title)
+	vr := r
+	s.vocab.Apply(&vr)
+	reject, why := s.qualityPolicy().Reject(&vr)
 	return candidateJSON{
-		Index:       i,
-		Title:       c.Item.Title,
-		Episode:     c.Episode,
-		Seeders:     c.Item.Seeders,
-		Size:        c.Item.Size,
-		Resolution:  r.Resolution,
-		Codec:       r.Codec,
-		Group:       r.Group,
-		Why:         c.Why,
-		Uncertainty: c.Uncertainty,
-		Novelty:     c.Novelty,
-		Unseen:      c.Unseen,
-		Attrs:       train.Inspect(c.Item.Title, c.Episode).Attrs,
+		WouldDownload: !reject,
+		SkipReason:    why,
+		SeasonNote:    c.SeasonNote,
+		Index:         i,
+		Title:         c.Item.Title,
+		Episode:       c.Episode,
+		Seeders:       c.Item.Seeders,
+		Size:          c.Item.Size,
+		Resolution:    r.Resolution,
+		Codec:         r.Codec,
+		Group:         r.Group,
+		Why:           c.Why,
+		Uncertainty:   c.Uncertainty,
+		Novelty:       c.Novelty,
+		Unseen:        c.Unseen,
+		Attrs:         train.Inspect(c.Item.Title, c.Episode).Attrs,
 	}
 }
 
