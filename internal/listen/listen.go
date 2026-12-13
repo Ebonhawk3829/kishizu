@@ -110,14 +110,6 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 	out := map[*store.Show]time.Duration{}
 	now := l.Now()
 	for _, sh := range shows {
-		eps, err := l.st.EpisodesForShow(sh.ID)
-		if err != nil {
-			// One bad show is skipped, but a systemic failure would skip all
-			// of them and the poller would log "nothing due" — which looks
-			// exactly like a quiet week. Logged so the difference is visible.
-			debug.Log("due shows: %s: %v", sh.CanonicalName, err)
-			continue
-		}
 		// A finished season adopted from SeaDex is never polled. It has no air
 		// dates and no offsets, so every guard below would skip it by accident
 		// or poll it aggressively with nothing to anchor the air-date check.
@@ -142,8 +134,12 @@ func (l *Listener) DueShows(legacy time.Duration) map[*store.Show]time.Duration 
 		if err := l.st.MaterialiseAnchorEpisode(sh.ID); err != nil {
 			debug.Log("due shows: %s: %v", sh.CanonicalName, err)
 		}
-		eps, err = l.st.EpisodesForShow(sh.ID)
+		eps, err := l.st.EpisodesForShow(sh.ID)
 		if err != nil {
+			// One bad show is skipped, but a systemic failure would skip all
+			// of them and the poller would log "nothing due" — which looks
+			// exactly like a quiet week. Logged so the difference is visible.
+			debug.Log("due shows: %s: %v", sh.CanonicalName, err)
 			continue
 		}
 
