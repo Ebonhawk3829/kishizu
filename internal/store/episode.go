@@ -284,9 +284,12 @@ func (s *Store) Unlatch(showID int64, number int) error {
 	// downloaded episode alone means a re-grab does nothing. This is the
 	// "wrong release" path — the user has the file and wants a different one.
 	//
-	// Wanted and downloading are genuinely already grabbable or in flight, so
-	// those are left alone.
-	if e.State != episode.Downloaded && !e.State.Terminal() && e.State != episode.Missing {
+	// Downloading counts too: a dead swarm never finishes, and this is the only
+	// way to go and find another copy.
+	//
+	// Wanted is already grabbable, and blocked is the user's standing "never",
+	// so those are left alone.
+	if e.State == episode.Wanted || e.State == episode.Blocked {
 		return nil
 	}
 	// Stamped as exposed now, so the re-grab gets a full hunting window even

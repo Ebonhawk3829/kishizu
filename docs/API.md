@@ -248,7 +248,8 @@ that would resurrect something already consumed.
 
 Reset an episode to `wanted` so it can be re-grabbed. The seen-infohash check
 means the next grab skips the release you already have and takes the next best
-one.
+one. Works on a stuck download too. The reply carries the resulting state: a
+blocked episode stays `blocked`.
 
 ```json
 {"show_id":1,"episode":9}

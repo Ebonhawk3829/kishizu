@@ -1403,8 +1403,9 @@ function card(s) {
   // a missing file, or an episode already downloaded that turned out to be the
   // wrong release. Unlatching resets it to wanted, and the seen-infohash check
   // means the next grab skips the release we already have and takes the next
-  // best one.
-  if (st === 'missing' || st === 'ready to watch') {
+  // best one. A download that never finishes is the same case, except for an
+  // adopted season: nothing hunts for a replacement there.
+  if (st === 'missing' || st === 'ready to watch' || (st === 'downloading' && !s.adopted)) {
     acts = `<button data-act="unlatch" data-id="${s.id}" data-next="${s.next}">Re-grab</button>` + acts;
   }
   // An adopted season is never trained and never polled: the release was
@@ -1837,7 +1838,7 @@ function unlatch(showId, ep, name) {
   askConfirm('row-' + showId, `Re-grab ep ${ep}?`, async () => {
     try {
       const r = await api('/api/unlatch', { show_id: showId, episode: ep });
-      toast(`${name} ep ${r.episode}: ${r.state}, will be hunted again.`);
+      toast(`${name} ep ${r.episode}: ${r.state}${r.state === 'wanted' ? ', will be hunted again' : ''}.`);
       loadShows();
     } catch (e) { toast(e.message, true); }
   });
@@ -1977,7 +1978,7 @@ function wireActions() {
         if (s) watchedUpTo(s.id, s.next, s.name);
         break;
       case 'unlatch':
-        if (s) unlatch(s.id, s.next, s.name);
+        if (s) unlatch(s.id, s.regrab, s.name);
         break;
       case 'train':
         if (s) openTrain(s.id);

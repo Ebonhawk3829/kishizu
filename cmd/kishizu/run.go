@@ -46,12 +46,6 @@ func alert(n notify.Notifier, title, message string, priority notify.Priority) {
 //
 // The loop exits when ctx is cancelled, so SIGINT/SIGTERM stop the pollers,
 // the sweepers and the schedule refresh together with the HTTP server.
-// RefreshShow is the per-show schedule refresh the web server fires on watch
-// signals. runLoop assigns it during startup; nil until then, so a watch
-// arriving before the loop is up simply skips the refresh and the daily pass
-// covers it.
-var RefreshShow func(showID int64)
-
 func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl download.Downloader, scheme *naming.Scheme, cfg *config.File, n notify.Notifier, ttCache *schedule.Cache, indexer *nyaa.Client) {
 	s := cfg.Server
 	interval, err := time.ParseDuration(s.Interval)
@@ -80,13 +74,14 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 	// on later polls while the condition persists.
 	stalled := map[string]bool{}
 	rec.OnStall = func(show, title string, ep int) {
-		key := fmt.Sprintf("%s:%d", show, ep)
+		// The release is part of the key: a re-grab that stalls too is news.
+		key := fmt.Sprintf("%s:%d:%s", show, ep, title)
 		if stalled[key] {
 			return
 		}
 		stalled[key] = true
 		alert(n, "kishizu: download stalled",
-			fmt.Sprintf("%s ep%d has been downloading for over 48h with no file — the swarm may be dead. Unlatch to retry.", show, ep),
+			fmt.Sprintf("%s ep%d has been downloading for over 48h with no file — the swarm may be dead. Check the torrent client, or Re-grab it in kishizu to look for another copy.", show, ep),
 			notify.PriorityHigh)
 	}
 
@@ -205,62 +200,6 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 	// it survives between refreshes.
 	misses := map[int64]int{}
 
-	// refreshOne re-fetches one show's page and applies what it publishes:
-	// status, anchor, art. The same writes the daily refresh makes, scoped to
-	// one show so a watch signal can afford it.
-	// applyAnchor writes the anchor a fetch implies, through AnchorAction so a
-	// parse failure or an API-only record keeps the cached anchor instead of
-	// blanking it. Reports whether a new anchor was set.
-	applyAnchor := func(sh *store.Show, info *schedule.Show) bool {
-		switch info.AnchorAction() {
-		case schedule.AnchorSet:
-			if err := st.SetNextEpisode(sh.ID, info.LatestEpisode, info.NextAirsAt); err != nil {
-				log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
-				return false
-			}
-			return true
-		case schedule.AnchorClear:
-			if n, _, err := st.NextEpisode(sh.ID); err == nil && n > 0 {
-				if err := st.ClearNextEpisode(sh.ID); err != nil {
-					log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
-				} else {
-					log.Printf("schedule refresh: %s: cleared stale anchor (page has no countdown)", sh.CanonicalName)
-				}
-			}
-		}
-		return false
-	}
-
-	refreshOne := func(sh *store.Show) {
-		info, err := schedule.FetchShowResilient(nil, sh.Slug)
-		if err != nil {
-			log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
-			return
-		}
-		if err := st.SetAiringStatus(sh.ID, info.Status); err != nil {
-			log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
-		}
-		applyAnchor(sh, info)
-		if info.ImageURL != "" && info.ImageURL != sh.ImageURL {
-			_ = st.SetImageURL(sh.ID, info.ImageURL)
-		}
-		if artCache != nil {
-			if _, err := artCache.Ensure(info.ImageURL); err != nil {
-				log.Printf("art: cache %s: %v", sh.CanonicalName, err)
-			}
-		}
-		log.Printf("schedule refresh: %s: refreshed after watch signal", sh.CanonicalName)
-	}
-	// RefreshShow is the hook the web server fires on watch signals. Nil-safe:
-	// a show with no slug has no page to fetch.
-	RefreshShow = func(showID int64) {
-		sh, err := st.GetShow(showID)
-		if err != nil || sh == nil || sh.Slug == "" {
-			return
-		}
-		refreshOne(sh)
-	}
-
 	refreshSchedule := func() {
 		shows, err := st.ListShows()
 		if err != nil {
@@ -310,7 +249,7 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 			// cached one, and only a clean primary page with no countdown
 			// clears it. This is what stops a site markup change from
 			// blanking every show's anchor at once.
-			if applyAnchor(sh, info) {
+			if applyAnchor(st, sh, info) {
 				updated++
 			} else {
 				finished++
@@ -397,6 +336,57 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 			}
 		}
 	}
+}
+
+// applyAnchor writes the anchor a fetch implies, through AnchorAction so a
+// parse failure or an API-only record keeps the cached anchor instead of
+// blanking it. Reports whether a new anchor was set.
+func applyAnchor(st *store.Store, sh *store.Show, info *schedule.Show) bool {
+	switch info.AnchorAction() {
+	case schedule.AnchorSet:
+		if err := st.SetNextEpisode(sh.ID, info.LatestEpisode, info.NextAirsAt); err != nil {
+			log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
+			return false
+		}
+		return true
+	case schedule.AnchorClear:
+		if n, _, err := st.NextEpisode(sh.ID); err == nil && n > 0 {
+			if err := st.ClearNextEpisode(sh.ID); err != nil {
+				log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
+			} else {
+				log.Printf("schedule refresh: %s: cleared stale anchor (page has no countdown)", sh.CanonicalName)
+			}
+		}
+	}
+	return false
+}
+
+// refreshShow re-reads one show's page and applies what it publishes: status,
+// anchor, art. The same writes the daily refresh makes, scoped to one show so a
+// watch signal can afford it. A show with no slug has no page to fetch.
+func refreshShow(st *store.Store, artCache *art.Cache, showID int64) {
+	sh, err := st.GetShow(showID)
+	if err != nil || sh == nil || sh.Slug == "" {
+		return
+	}
+	info, err := schedule.FetchShowResilient(nil, sh.Slug)
+	if err != nil {
+		log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
+		return
+	}
+	if err := st.SetAiringStatus(sh.ID, info.Status); err != nil {
+		log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
+	}
+	applyAnchor(st, sh, info)
+	if info.ImageURL != "" && info.ImageURL != sh.ImageURL {
+		_ = st.SetImageURL(sh.ID, info.ImageURL)
+	}
+	if artCache != nil {
+		if _, err := artCache.Ensure(info.ImageURL); err != nil {
+			log.Printf("art: cache %s: %v", sh.CanonicalName, err)
+		}
+	}
+	log.Printf("schedule refresh: %s: refreshed after watch signal", sh.CanonicalName)
 }
 
 // countEnglish is how many entries carry an English title, reported after a

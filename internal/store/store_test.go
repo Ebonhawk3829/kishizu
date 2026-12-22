@@ -293,10 +293,8 @@ func TestUnlatchResetsDownloaded(t *testing.T) {
 	}
 }
 
-// TestUnlatchOnInFlightIsNoOp: wanted and downloading are genuinely already
-// grabbable or in flight, so unlatching them would be a no-op at best and
-// disruptive at worst.
-func TestUnlatchOnInFlightIsNoOp(t *testing.T) {
+// A dead swarm never finishes, so the user must be able to try another copy.
+func TestUnlatchFreesAStuckDownload(t *testing.T) {
 	s := testStore(t)
 	sh, _ := s.CreateShow("Show", nil)
 	_ = s.UpsertEpisode(sh.ID, 1, episode.Downloading, "hash", "title")
@@ -305,8 +303,8 @@ func TestUnlatchOnInFlightIsNoOp(t *testing.T) {
 		t.Fatalf("Unlatch: %v", err)
 	}
 	e, _ := s.GetEpisode(sh.ID, 1)
-	if e.State != episode.Downloading {
-		t.Errorf("state = %s, want downloading (unchanged)", e.State)
+	if e.State != episode.Wanted {
+		t.Errorf("state = %s, want wanted", e.State)
 	}
 }
 

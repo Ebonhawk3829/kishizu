@@ -431,9 +431,15 @@ func (s *Server) handleUnlatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	log.Printf("unlatch: show %d ep %d -> wanted", req.ShowID, req.Episode)
+	// Answer with what is stored: a blocked episode stays blocked.
+	ep, err := s.st.GetEpisode(req.ShowID, req.Episode)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	log.Printf("unlatch: show %d ep %d -> %s", req.ShowID, req.Episode, ep.State)
 	writeJSON(w, map[string]any{
-		"show_id": req.ShowID, "episode": req.Episode, "state": "wanted",
+		"show_id": req.ShowID, "episode": req.Episode, "state": ep.State,
 	})
 }
 
@@ -1385,11 +1391,14 @@ type showJSON struct {
 	Display string `json:"display"`
 	// NotFound is true when the show is airing and the last search, across
 	// all of its names, found no release of it.
-	NotFound bool           `json:"not_found"`
-	Next     int            `json:"next"`
-	Aliases  []string       `json:"aliases"`
-	Offsets  map[string]int `json:"offsets"`
-	Trained  bool           `json:"trained"`
+	NotFound bool `json:"not_found"`
+	Next     int  `json:"next"`
+	// Regrab is the episode the Re-grab button acts on: the one the card's
+	// status is about, which is not always the next to watch.
+	Regrab  int            `json:"regrab"`
+	Aliases []string       `json:"aliases"`
+	Offsets map[string]int `json:"offsets"`
+	Trained bool           `json:"trained"`
 	// Adopted is true for a finished season taken from releases.moe. Such a
 	// show is never trained and never polled, so the UI suppresses both
 	// controls: training does not apply to it.
@@ -1499,7 +1508,14 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) {
 			// Complete needs both halves: the schedule says no more are
 			// coming, and every released episode has a download.
 			done := sh.Finished() && !s.st.Owed(sh.ID, time.Now())
+			j.Regrab = next
 			j.State, j.NeedsAttention = showState(states, j.Trained, aired, sh.Source == store.SourceSeaDex, done)
+			for i, st := range states {
+				if (st == cycle.Missing || st == cycle.Downloading) && string(st) == j.State {
+					j.Regrab = eps[i].Number
+					break
+				}
+			}
 		}
 		// A 0 site cursor is corruption rather than a schedule (see the aired
 		// calculation above): serving it would render an "Ep 0" line for a
