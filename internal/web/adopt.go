@@ -161,9 +161,12 @@ func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("no files selected"))
 		return
 	}
-	// The dropdown bound comes from the media file count, so it is the same
-	// bound the review screen offered.
-	if err := seadex.Validate(sel, len(req.Files)); err != nil {
+	// The same bound the review screen offered, derived from the same files.
+	listed := make([]seadex.File, len(req.Files))
+	for i, f := range req.Files {
+		listed[i] = seadex.File{Name: f.Name}
+	}
+	if err := seadex.Validate(sel, max(len(listed), seadex.MaxEpisode(seadex.ClassifyFiles(listed)))); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -183,6 +186,16 @@ func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, fmt.Errorf("create show: %w", err))
 		return
 	}
+	// Adoption is all or nothing: a show left behind by a failure would sit
+	// "downloading" forever and block the next attempt by name.
+	adopted := false
+	defer func() {
+		if !adopted {
+			if err := s.st.DeleteShow(sh.ID); err != nil {
+				log.Printf("adopt: undo %q: %v", req.Title, err)
+			}
+		}
+	}()
 	// Source seadex: the airing pipeline skips it, and the UI skips the
 	// has-it-aired and needs-training questions.
 	if err := s.st.SetSource(sh.ID, store.SourceSeaDex); err != nil {
@@ -208,10 +221,14 @@ func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Mark the episodes downloading. This is what makes Reconcile pick the
-	// files up: it only finalises episodes already in flight.
-	for _, n := range eps {
-		if err := s.st.UpsertEpisode(sh.ID, n, episode.Downloading, req.InfoHash, req.Title); err != nil {
-			writeErr(w, http.StatusInternalServerError, fmt.Errorf("mark episode %d: %w", n, err))
+	// files up: it only finalises episodes already in flight. Each records its
+	// own file, so what was ticked here is exactly what gets filed.
+	for _, f := range sel {
+		if f.Episode == 0 {
+			continue
+		}
+		if err := s.st.UpsertEpisode(sh.ID, f.Episode, episode.Downloading, req.InfoHash, f.Name); err != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Errorf("mark episode %d: %w", f.Episode, err))
 			return
 		}
 	}
@@ -230,6 +247,7 @@ func (s *Server) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	adopted = true
 	log.Printf("adopt: %q from %s: %d episodes downloading", req.Title, req.InfoHash, len(eps))
 	writeJSON(w, map[string]any{
 		"show_id":   sh.ID,

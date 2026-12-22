@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ import (
 // adoptSeason adopts a finished season from a SeaDex entry. Dry run unless
 // confirm is given; episodeList (-adopt-episodes) overrides the classifier's
 // proposal.
-func adoptSeason(ctx context.Context, st *store.Store, rawURL, episodeList, staging, library string, dl download.Downloader, confirm bool) error {
+func adoptSeason(ctx context.Context, st *store.Store, rawURL, episodeList, staging, library string, dl download.Downloader, confirm bool) (err error) {
 	id := seadex.AniListIDFromURL(rawURL)
 	if id == 0 {
 		return fmt.Errorf("could not read a SeaDex entry id from %q", rawURL)
@@ -107,15 +108,25 @@ func adoptSeason(ctx context.Context, st *store.Store, rawURL, episodeList, stag
 	if err != nil {
 		return fmt.Errorf("create show: %w", err)
 	}
+	// All or nothing: a half-adopted show would block the next attempt.
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, st.DeleteShow(sh.ID))
+		}
+	}()
 	if err := st.SetSource(sh.ID, store.SourceSeaDex); err != nil {
 		return fmt.Errorf("set source: %w", err)
 	}
 
 	// Marking downloading is what makes Reconcile pick the files up: it only
 	// finalises episodes already in flight.
-	for _, n := range eps {
-		if err := st.UpsertEpisode(sh.ID, n, episode.Downloading, plan.Torrent.InfoHash, plan.Torrent.ReleaseGroup); err != nil {
-			return fmt.Errorf("mark episode %d: %w", n, err)
+	// Each records its own file, so the selection is exactly what gets filed.
+	for _, f := range sel {
+		if f.Episode == 0 {
+			continue
+		}
+		if err := st.UpsertEpisode(sh.ID, f.Episode, episode.Downloading, plan.Torrent.InfoHash, f.Name); err != nil {
+			return fmt.Errorf("mark episode %d: %w", f.Episode, err)
 		}
 	}
 	// Record the infohash so a later re-grab skips this release.

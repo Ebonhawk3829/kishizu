@@ -35,7 +35,7 @@ var reEpisode = regexp.MustCompile(`^(.*?)\s+-\s+(\d{1,3})(v\d+)?\b`)
 // groups keep the " - " separator, Western remux groups (CRUCiBLE and friends)
 // use the scene style — and a pack in the second style reads as zero episodes
 // and no title without this pattern.
-var reSeasonEpisode = regexp.MustCompile(`(?i)S\d{1,2}E(\d{1,3})(v\d+)?\b`)
+var reSeasonEpisode = regexp.MustCompile(`(?i)S(\d{1,2})E(\d{1,3})(v\d+)?\b`)
 
 // FileClass is what the classifier thinks one file is.
 type FileClass struct {
@@ -47,6 +47,9 @@ type FileClass struct {
 	// Include is the proposed checkbox state: true for files that look like
 	// episodes, false for extras and unreadable files.
 	Include bool
+	// Extra is true when the file is known not to be part of the season: an
+	// opening, a special, or an episode of another season.
+	Extra bool
 	// Why explains the proposal, so the review screen can show its reasoning
 	// rather than asking the user to trust it.
 	Why string
@@ -64,6 +67,7 @@ type FileClass struct {
 // that it must never be trusted silently.
 func ClassifyFiles(files []File) []FileClass {
 	var out []FileClass
+	season := mainSeason(files)
 	for _, f := range files {
 		s := stripDecorations(f.Name)
 		if !reMedia.MatchString(s) {
@@ -75,8 +79,19 @@ func ClassifyFiles(files []File) []FileClass {
 			out = append(out, FileClass{
 				Name:    f.Name,
 				Include: false,
+				Extra:   true,
 				Why:     "extra: " + strings.TrimSpace(m),
 			})
+			continue
+		}
+		// SxxEyy numbers restart with each season, so S00E01 and S02E01 are
+		// both "episode 1" unless the season is read too.
+		if n, ok := seasonIn(body); ok && n != season {
+			why := fmt.Sprintf("season %d", n)
+			if n == 0 {
+				why = "extra: special"
+			}
+			out = append(out, FileClass{Name: f.Name, Extra: true, Why: why})
 			continue
 		}
 		if m := reEpisode.FindStringSubmatch(body); m != nil {
@@ -92,13 +107,13 @@ func ClassifyFiles(files []File) []FileClass {
 			}
 		}
 		if m := reSeasonEpisode.FindStringSubmatch(body); m != nil {
-			n, err := strconv.Atoi(m[1])
+			n, err := strconv.Atoi(m[2])
 			if err == nil {
 				out = append(out, FileClass{
 					Name:    f.Name,
 					Episode: n,
 					Include: true,
-					Why:     "episode " + m[1] + m[2],
+					Why:     "episode " + m[2] + m[3],
 				})
 				continue
 			}
@@ -110,6 +125,45 @@ func ClassifyFiles(files []File) []FileClass {
 		})
 	}
 	return out
+}
+
+// seasonIn reads the season from an SxxEyy tag.
+func seasonIn(name string) (int, bool) {
+	m := reSeasonEpisode.FindStringSubmatch(name)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil
+}
+
+// mainSeason is the season most of a pack's files belong to, the lowest on a
+// tie. Specials (season 0) never count.
+func mainSeason(files []File) int {
+	counts := map[int]int{}
+	best := 0
+	for _, f := range files {
+		n, ok := seasonIn(f.Name)
+		if !ok || n == 0 || !reMedia.MatchString(stripDecorations(f.Name)) {
+			continue
+		}
+		counts[n]++
+		if best == 0 || counts[n] > counts[best] || (counts[n] == counts[best] && n < best) {
+			best = n
+		}
+	}
+	return best
+}
+
+// MaxEpisode is the highest episode number a pack can hold: its file count, or
+// the highest number its files carry when they do not start at 1 (a second
+// half-season is numbered 13 to 24).
+func MaxEpisode(files []FileClass) int {
+	n := len(files)
+	for _, f := range files {
+		n = max(n, f.Episode)
+	}
+	return n
 }
 
 // stripDecorations removes the bracketed group prefix and any trailing
@@ -192,8 +246,7 @@ type Plan struct {
 	// Files is one row per media file, with proposed episode and include
 	// state. The user edits these before adopting.
 	Files []FileClass
-	// MaxEpisode is the upper bound for the episode dropdown: the number of
-	// media files, since a pack cannot contain more episodes than files.
+	// MaxEpisode is the upper bound for the episode dropdown.
 	MaxEpisode int
 	// Incomplete and TheoreticalBest are surfaced from the entry so the
 	// review screen can warn that the listed release is not the whole story.
@@ -225,7 +278,7 @@ func PlanEntry(e *Entry) (*Plan, error) {
 		Title:           DeriveTitle(files),
 		Torrent:         t,
 		Files:           files,
-		MaxEpisode:      len(files),
+		MaxEpisode:      MaxEpisode(files),
 		Incomplete:      e.Incomplete,
 		TheoreticalBest: e.TheoreticalBest,
 		Notes:           e.Notes,
