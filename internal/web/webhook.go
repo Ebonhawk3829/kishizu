@@ -14,10 +14,12 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Ebonhawk3829/kishizu/internal/episode"
 	"github.com/Ebonhawk3829/kishizu/internal/notify"
+	"github.com/Ebonhawk3829/kishizu/internal/release"
 	"github.com/Ebonhawk3829/kishizu/internal/store"
 )
 
@@ -39,18 +41,21 @@ type webhookPayload struct {
 	Item *struct {
 		SeriesName  string `json:"SeriesName"`
 		IndexNumber int    `json:"IndexNumber"`
+		Season      *int   `json:"ParentIndexNumber"`
 		Path        string `json:"Path"`
 	} `json:"Item"`
 
 	Metadata *struct {
 		GrandparentTitle string `json:"grandparentTitle"`
 		Index            int    `json:"index"`
+		Season           *int   `json:"parentIndex"`
 	} `json:"Metadata"`
 
 	// Generic fallbacks, for a hand-written POST or an unrecognised server.
 	Path    string `json:"path"`
 	Show    string `json:"show"`
 	Episode int    `json:"episode"`
+	Season  *int   `json:"season"`
 }
 
 // isWatchEvent reports whether the payload's event name means the user
@@ -119,7 +124,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		showID, epNum = matched, ep
 
 	case p.Item != nil && p.Item.SeriesName != "" && p.Item.IndexNumber > 0:
-		sh, err := s.showByName(p.Item.SeriesName)
+		sh, err := s.showByName(p.Item.SeriesName, p.Item.Season)
 		if err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, err)
 			return
@@ -127,7 +132,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		showID, epNum = sh.ID, p.Item.IndexNumber
 
 	case p.Metadata != nil && p.Metadata.GrandparentTitle != "" && p.Metadata.Index > 0:
-		sh, err := s.showByName(p.Metadata.GrandparentTitle)
+		sh, err := s.showByName(p.Metadata.GrandparentTitle, p.Metadata.Season)
 		if err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, err)
 			return
@@ -135,7 +140,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		showID, epNum = sh.ID, p.Metadata.Index
 
 	case p.Show != "" && p.Episode > 0:
-		sh, err := s.showByName(p.Show)
+		sh, err := s.showByName(p.Show, p.Season)
 		if err != nil {
 			writeErr(w, http.StatusUnprocessableEntity, err)
 			return
@@ -180,23 +185,72 @@ func readWebhookBody(r *http.Request) ([]byte, error) {
 // showByName resolves a show by its canonical name or any alias,
 // case-insensitively. Media servers send the name as their library spells it,
 // which is usually one of the aliases training already taught kishizu.
-func (s *Server) showByName(name string) (*store.Show, error) {
-	want := strings.ToLower(strings.TrimSpace(name))
+//
+// Every season of a series can share an alias, and a watch can delete a file,
+// so when the server says which season it was, the show must be that season.
+func (s *Server) showByName(name string, season *int) (*store.Show, error) {
+	want := strings.TrimSpace(name)
 	shows, err := s.st.ListShows()
 	if err != nil {
 		return nil, err
 	}
+	var byAlias *store.Show
 	for _, sh := range shows {
-		if strings.EqualFold(sh.CanonicalName, want) {
-			return sh, nil
+		canonical := strings.EqualFold(sh.CanonicalName, want)
+		if !canonical && !slices.ContainsFunc(sh.Aliases, func(a string) bool { return strings.EqualFold(a, want) }) {
+			continue
 		}
-		for _, a := range sh.Aliases {
-			if strings.EqualFold(a, want) {
-				return sh, nil
+		if season != nil {
+			ok, err := s.isSeason(sh, want, *season)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
 			}
 		}
+		if canonical {
+			return sh, nil
+		}
+		if byAlias == nil {
+			byAlias = sh
+		}
+	}
+	if byAlias != nil {
+		return byAlias, nil
+	}
+	if season != nil {
+		return nil, fmt.Errorf("no tracked show named %q, season %d", name, *season)
 	}
 	return nil, fmt.Errorf("no tracked show named %q", name)
+}
+
+// isSeason reports whether a show, matched under name, is the given season.
+//
+// kishizu files every show as its own season 1, so a name that already says
+// which season it is ("Clevatess Season 2") arrives with season 1. A bare
+// series name relies on the number: the season in the show's own name, or the
+// one its release groups write, and 1 when neither says otherwise.
+func (s *Server) isSeason(sh *store.Show, name string, season int) (bool, error) {
+	if n := release.SeasonOf(name); n > 0 {
+		return season == 1 || season == n, nil
+	}
+	if n := release.SeasonOf(sh.CanonicalName); n > 0 {
+		return season == n, nil
+	}
+	labels, err := s.st.GroupSeasons(sh.ID)
+	if err != nil {
+		return false, err
+	}
+	if len(labels) == 0 {
+		return season == 1, nil
+	}
+	for _, n := range labels {
+		if n == season {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // sweepAfter runs the missing-file check and the sweep in the background.
