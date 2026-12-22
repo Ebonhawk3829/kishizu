@@ -31,6 +31,7 @@ import (
 	"github.com/Ebonhawk3829/kishizu/internal/episode"
 	"github.com/Ebonhawk3829/kishizu/internal/naming"
 	"github.com/Ebonhawk3829/kishizu/internal/release"
+	"github.com/Ebonhawk3829/kishizu/internal/seadex"
 	"github.com/Ebonhawk3829/kishizu/internal/store"
 )
 
@@ -113,9 +114,6 @@ func (r *Reconciler) Reconcile() error {
 		if err != nil {
 			return err
 		}
-		// Self-heal first: an episode whose file is already in the library
-		// but whose database write never landed is stuck forever otherwise.
-		r.healLibrary(sh, eps)
 		// Index the episodes actually in flight. A file is only moved if it
 		// resolves to one of these, so an unrecognised file is left alone
 		// rather than guessed at.
@@ -125,7 +123,15 @@ func (r *Reconciler) Reconcile() error {
 				inFlight[ep.Number] = ep
 			}
 		}
-		if len(inFlight) == 0 {
+		// Episodes the user finished with while their download was running:
+		// the file still arrives, and has to go somewhere.
+		finished := map[int]*store.Episode{}
+		for _, ep := range eps {
+			if ep.State.Terminal() && ep.FilePath == "" && ep.InfoHash != "" {
+				finished[ep.Number] = ep
+			}
+		}
+		if len(inFlight) == 0 && len(finished) == 0 {
 			continue
 		}
 		dir := filepath.Join(r.Staging, release.Sanitise(sh.CanonicalName))
@@ -134,6 +140,7 @@ func (r *Reconciler) Reconcile() error {
 			// Missing directory is normal: nothing has completed for this
 			// show yet.
 			if os.IsNotExist(err) {
+				r.healLibrary(sh, inFlight)
 				r.reportStalled(sh, inFlight, nil)
 				continue
 			}
@@ -152,8 +159,17 @@ func (r *Reconciler) Reconcile() error {
 		// raw numbers trusted for it, or a file numbered 47 files against a
 		// nonexistent row while the episode it should resolve to stays
 		// downloading.
-		trustRaw := sh.Source == store.SourceSeaDex
+		//
+		// Adoption records which file is which episode, and then that record is
+		// the only authority: an unticked OVA is also "- 01". Rows from before
+		// it was recorded still need the number.
+		trustRaw := sh.Source == store.SourceSeaDex && !namedByFile(inFlight) && !namedByFile(finished)
+		extras := map[string]bool{}
+		if trustRaw {
+			extras = extrasIn(files)
+		}
 		var unresolved []string
+		active := len(inFlight) > 0
 		for _, f := range files {
 			// The episode's own record comes first: kishizu knows which
 			// release it handed off for each episode, and a file named after
@@ -161,11 +177,23 @@ func (r *Reconciler) Reconcile() error {
 			// filename is the fallback, for files named otherwise.
 			num, ok := byReleaseTitle(f, inFlight)
 			if !ok {
+				num, ok = byReleaseTitle(f, finished)
+			}
+			if !ok && !extras[f] {
 				num, ok = episodeOf(f, offsets, trustRaw)
 			}
 			if !ok {
 				unresolved = append(unresolved, f)
 				debug.Log("%s: cannot resolve episode from %q", sh.CanonicalName, filepath.Base(f))
+				continue
+			}
+			if ep := finished[num]; ep != nil {
+				if err := r.settle(sh, ep, f); err != nil {
+					log.Printf("grab: %s ep%d: %v", sh.CanonicalName, num, err)
+				} else {
+					delete(finished, num)
+					active = true
+				}
 				continue
 			}
 			ep, ok := inFlight[num]
@@ -178,11 +206,17 @@ func (r *Reconciler) Reconcile() error {
 			debug.Log("%s ep%d: found %s, finalising", sh.CanonicalName, num, filepath.Base(f))
 			if err := r.finalise(sh, ep, f); err != nil {
 				log.Printf("grab: %s ep%d: %v", sh.CanonicalName, num, err)
+				continue
 			}
+			// Filed: a second file claiming the same number must not replace it.
+			delete(inFlight, num)
 		}
+		r.healLibrary(sh, inFlight)
 		// Once every episode in flight has landed, the pack is complete and
 		// anything left in staging was not selected. Prune it.
-		r.pruneUnselected(sh, dir, unresolved, inFlight)
+		if active {
+			r.pruneUnselected(sh, dir, unresolved)
+		}
 		// A download that has produced nothing for days is a dead swarm, and
 		// without this check it is invisible: not hunting, never re-grabbed,
 		// never alerted.
@@ -204,12 +238,11 @@ func (r *Reconciler) Reconcile() error {
 // in flight races the download, and a file that has not finished writing yet
 // resolves to nothing. The user's selection is the authority — if they
 // ticked the wrong boxes, the wrong files are kept, and that is their call.
-func (r *Reconciler) pruneUnselected(sh *store.Show, dir string, unresolved []string, inFlight map[int]*store.Episode) {
+func (r *Reconciler) pruneUnselected(sh *store.Show, dir string, unresolved []string) {
 	if len(unresolved) == 0 || r.PruneUnselected == nil || !*r.PruneUnselected {
 		return
 	}
-	// Re-read: finalise has run since inFlight was built, so an episode that
-	// was downloading may now be downloaded.
+	// Re-read: finalise has run since the episodes were loaded.
 	eps, err := r.st.EpisodesForShow(sh.ID)
 	if err != nil {
 		// Logged rather than silently skipped: pruning deletes files, and a
@@ -218,7 +251,7 @@ func (r *Reconciler) pruneUnselected(sh *store.Show, dir string, unresolved []st
 		return
 	}
 	for _, ep := range eps {
-		if _, was := inFlight[ep.Number]; was && ep.State == episode.Downloading {
+		if ep.State == episode.Downloading {
 			// Still waiting on something: not complete, do not prune.
 			debug.Log("%s: ep%d still downloading, not pruning", sh.CanonicalName, ep.Number)
 			return
@@ -365,8 +398,31 @@ func episodeOf(path string, offsets map[string]int, trustRaw bool) (int, bool) {
 	return ep, true
 }
 
-// lookupOffset finds a group's offset, tolerating the punctuation differences
-// release groups use interchangeably ("Erai-raws" vs "Erai_raws").
+// namedByFile reports whether these episodes record the file each one is, as
+// adoption stores it, rather than a release or show title.
+func namedByFile(eps map[int]*store.Episode) bool {
+	for _, ep := range eps {
+		if isMedia(ep.ReleaseTitle) {
+			return true
+		}
+	}
+	return false
+}
+
+// extrasIn picks out the specials and other-season files in a pack, whose
+// numbers would otherwise read as ordinary episodes.
+func extrasIn(files []string) map[string]bool {
+	list := make([]seadex.File, len(files))
+	for i, f := range files {
+		list[i] = seadex.File{Name: filepath.Base(f)}
+	}
+	out := map[string]bool{}
+	for i, c := range seadex.ClassifyFiles(list) {
+		out[files[i]] = c.Extra
+	}
+	return out
+}
+
 // byReleaseTitle finds the in-flight episode whose grabbed release a file is
 // named after. Only an unambiguous answer counts.
 func byReleaseTitle(file string, inFlight map[int]*store.Episode) (int, bool) {
@@ -387,7 +443,7 @@ func byReleaseTitle(file string, inFlight map[int]*store.Episode) (int, bool) {
 // stripVideoExt removes a video file extension. Only known ones: a release
 // title like "... H.264-VARYG" has a dot that is not an extension.
 func stripVideoExt(name string) string {
-	for _, ext := range []string{".mkv", ".mp4", ".avi", ".m4v", ".webm"} {
+	for _, ext := range []string{".mkv", ".mp4", ".avi", ".m4v", ".webm", ".ts", ".mov"} {
 		if strings.HasSuffix(strings.ToLower(name), ext) {
 			return name[:len(name)-len(ext)]
 		}
@@ -395,6 +451,8 @@ func stripVideoExt(name string) string {
 	return name
 }
 
+// lookupOffset finds a group's offset, tolerating the punctuation differences
+// release groups use interchangeably ("Erai-raws" vs "Erai_raws").
 func lookupOffset(group string, offsets map[string]int) (int, bool) {
 	if v, ok := offsets[group]; ok {
 		return v, true
@@ -464,9 +522,18 @@ func (r *Reconciler) finalise(sh *store.Show, ep *store.Episode, src string) err
 		return fmt.Errorf("mkdir %s: %w", filepath.Dir(finalPath), err)
 	}
 
+	// Recorded before the move, so a crash between the move and the database
+	// write can be told apart from an older copy sitting at the same path.
+	if err := r.st.SetFilePath(sh.ID, ep.Number, finalPath); err != nil {
+		return err
+	}
+
 	// Same filesystem, so this is an atomic rename rather than a copy. The
 	// file appears in the library complete and correctly named, or not at all.
 	if err := os.Rename(src, finalPath); err != nil {
+		if clearErr := r.st.SetFilePath(sh.ID, ep.Number, ""); clearErr != nil {
+			log.Printf("grab: %s ep%d: %v", sh.CanonicalName, ep.Number, clearErr)
+		}
 		// EXDEV means staging and the library are on different filesystems,
 		// which the README warns about. The raw error name means nothing to
 		// someone who did not write the code, so say what to do instead.
@@ -479,38 +546,54 @@ func (r *Reconciler) finalise(sh *store.Show, ep *store.Episode, src string) err
 	if err := r.st.FinaliseEpisode(sh.ID, ep.Number, finalPath); err != nil {
 		return err
 	}
+	// A re-grab can arrive as another file type. The copy it replaces has the
+	// same name otherwise, and must not stay beside it.
+	for _, old := range r.Scheme.Candidates(r.Library, sh.CanonicalName, seasonOf(sh), ep.Number) {
+		if old == finalPath {
+			continue
+		}
+		if err := os.Remove(old); err == nil {
+			log.Printf("grab: %s ep%d replaced %s", sh.CanonicalName, ep.Number, old)
+		} else if !os.IsNotExist(err) {
+			log.Printf("grab: %s ep%d: remove replaced copy: %v", sh.CanonicalName, ep.Number, err)
+		}
+	}
 	log.Printf("grab: %s ep%d ready at %s", sh.CanonicalName, ep.Number, finalPath)
 	return nil
 }
 
-// healLibrary finds episodes stuck in "downloading" whose final-form file is
-// already in the library — the residue of a crash between the rename and the
-// database write — and completes them. Without this, such an episode is
-// invisible forever: the reconciler only scans staging, and the file is no
-// longer there.
-func (r *Reconciler) healLibrary(sh *store.Show, eps []*store.Episode) {
-	for _, ep := range eps {
-		if ep.State != episode.Downloading {
+// settle deals with a download that finished after the user was already done
+// with the episode. A watched one is filed like any other, so the user's own
+// keep and delete settings decide when it goes. One already deleted is removed.
+func (r *Reconciler) settle(sh *store.Show, ep *store.Episode, src string) error {
+	if ep.State == episode.Deleted {
+		if err := os.Remove(src); err != nil {
+			return err
+		}
+		log.Printf("grab: %s ep%d arrived after it was deleted, removed", sh.CanonicalName, ep.Number)
+		return nil
+	}
+	return r.finalise(sh, ep, src)
+}
+
+// healLibrary completes episodes whose file reached the library but whose
+// database write never landed: the residue of a crash between the two. The
+// path recorded before the move is the evidence. A file merely being at the
+// episode's path is not: during a re-grab that is the copy being replaced.
+func (r *Reconciler) healLibrary(sh *store.Show, inFlight map[int]*store.Episode) {
+	for num, ep := range inFlight {
+		if ep.FilePath == "" {
 			continue
 		}
-		// Every extension the scheme could have written, since the exact one
-		// is not recorded anywhere. Derived from the scheme rather than
-		// hardcoded, so a custom layout heals as correctly as the default.
-		finalPath := ""
-		for _, candidate := range r.Scheme.Candidates(r.Library, sh.CanonicalName, seasonOf(sh), ep.Number) {
-			if _, err := os.Stat(candidate); err == nil {
-				finalPath = candidate
-				break
-			}
-		}
-		if finalPath == "" {
+		if _, err := os.Stat(ep.FilePath); err != nil {
 			continue
 		}
-		if err := r.st.FinaliseEpisode(sh.ID, ep.Number, finalPath); err != nil {
-			log.Printf("grab: heal %s ep%d: %v", sh.CanonicalName, ep.Number, err)
+		if err := r.st.FinaliseEpisode(sh.ID, num, ep.FilePath); err != nil {
+			log.Printf("grab: heal %s ep%d: %v", sh.CanonicalName, num, err)
 			continue
 		}
-		log.Printf("grab: healed %s ep%d (found %s)", sh.CanonicalName, ep.Number, finalPath)
+		delete(inFlight, num)
+		log.Printf("grab: healed %s ep%d (found %s)", sh.CanonicalName, num, ep.FilePath)
 	}
 }
 
