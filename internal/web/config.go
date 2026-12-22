@@ -16,6 +16,7 @@ import (
 	"github.com/Ebonhawk3829/kishizu/internal/notify"
 	"github.com/Ebonhawk3829/kishizu/internal/quality"
 	"github.com/Ebonhawk3829/kishizu/internal/schedule"
+	"github.com/Ebonhawk3829/kishizu/internal/watch"
 )
 
 // The settings endpoints: reading the deployment configuration, writing it
@@ -216,9 +217,26 @@ func validateServer(s *config.Server) error {
 		return fmt.Errorf("keep must be >= 0")
 	}
 	if s.Interval != "" {
-		if _, err := time.ParseDuration(s.Interval); err != nil {
+		d, err := time.ParseDuration(s.Interval)
+		if err != nil {
 			return fmt.Errorf("interval %q: %w", s.Interval, err)
 		}
+		if d <= 0 {
+			return fmt.Errorf("interval must be longer than zero")
+		}
+	}
+	after, err := s.DeleteAfterDuration()
+	if err != nil {
+		return err
+	}
+	switch s.Delete {
+	case "", watch.DeleteImmediate, watch.DeleteOff:
+	case watch.DeleteAfterMode:
+		if after <= 0 {
+			return fmt.Errorf("set how long to keep watched episodes, like 48h or 7d")
+		}
+	default:
+		return fmt.Errorf("unknown delete setting %q", s.Delete)
 	}
 	if _, err := download.ParseKind(s.Downloader.Kind); err != nil {
 		return err

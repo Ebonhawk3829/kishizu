@@ -482,6 +482,13 @@ func Save(path string, cur *File, next *Server) error {
 		return fmt.Errorf("nothing to save")
 	}
 	shows := renderShows(cur.Shows)
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if block, ok := showsBlock(string(raw)); ok {
+		shows = block
+	}
 
 	var b bytes.Buffer
 	b.WriteString("# kishizu configuration.\n#\n")
@@ -524,7 +531,29 @@ func Save(path string, cur *File, next *Server) error {
 	return os.Rename(tmp, path)
 }
 
-// renderShows renders the show list back to YAML text.
+// showsBlock extracts the "shows:" block from the file verbatim, comments and
+// all: everything from that key to the next top-level one.
+func showsBlock(s string) (string, bool) {
+	var out []string
+	in := false
+	for _, l := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		topLevel := strings.TrimSpace(l) != "" && !strings.HasPrefix(l, " ") &&
+			!strings.HasPrefix(l, "\t") && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "-")
+		if topLevel {
+			in = strings.HasPrefix(l, "shows:")
+		}
+		if in {
+			out = append(out, l)
+		}
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	return strings.Join(out, "\n") + "\n", true
+}
+
+// renderShows renders the show list back to YAML text, for a file that has no
+// list of its own to carry over.
 func renderShows(shows []Show) string {
 	if len(shows) == 0 {
 		return ""
