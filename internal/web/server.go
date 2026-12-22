@@ -973,8 +973,10 @@ func (s *Server) SetTimetable(c *schedule.Cache) { s.timetable = c }
 // connection open indefinitely, and the goroutine with it.
 func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           s.Handler(),
+		Addr: addr,
+		// Refuse actions sent by other websites open in the user's browser.
+		// Players, scripts and media servers are not browsers and pass.
+		Handler:           http.NewCrossOriginProtection().Handler(s.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
