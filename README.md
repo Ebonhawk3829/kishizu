@@ -158,6 +158,7 @@ server:
 
   notifier:
     kind: none                   # ntfy, gotify or none
+    # public_url: https://anime.example.com   # adds an Add button to sequel alerts
 
   indexer:
     base: https://nyaa.si
@@ -216,6 +217,11 @@ silently:
 | Download stalled | An episode has been downloading for over 48 hours with no file. Sent once per episode. |
 | Downloader unreachable | The torrent client did not respond. Sent once per outage, with a follow-up when it returns. |
 | Needs training | A show has started airing but has no known group offsets. Sent once per show. |
+| Sequel listed | A season is complete and animeschedule lists a sequel you have not added. Sent once per sequel. |
+
+Set `notifier.public_url` to the address your phone reaches kishizu on, and the
+sequel alert gets an **Add to Kishizu** button (ntfy only). The request comes
+from the phone, so the phone has to be able to reach that address.
 
 ### Naming
 

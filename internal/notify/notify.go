@@ -29,8 +29,31 @@ const (
 	PriorityHigh
 )
 
+// Message is an alert that can carry more than text.
+type Message struct {
+	Title    string
+	Body     string
+	Priority Priority
+	// Link opens when the notification is tapped. Empty for none.
+	Link string
+	// Button sends a request from the device when tapped, without opening
+	// anything. Nil for none. A backend without buttons leaves it out: the
+	// message must still make sense on its own.
+	Button *Button
+}
+
+// Button is an action on a notification: a JSON POST to URL.
+type Button struct {
+	Label string
+	URL   string
+	JSON  string
+}
+
 // Notifier sends a user-visible alert.
 type Notifier interface {
+	// SendMessage posts an alert with its link and button.
+	SendMessage(m Message) error
+
 	// Send posts a message. Errors are returned but callers decide whether
 	// they matter; a notification is never worth failing a download over.
 	Send(title, message string, priority Priority) error

@@ -1057,6 +1057,19 @@ func (s *Server) handleAddShow(w http.ResponseWriter, r *http.Request) {
 			"add shows by pasting an animeschedule.net URL, or from the browse list — a plain name has no schedule identity, so there is no anchor to hunt from"))
 		return
 	}
+	// Adding a show twice is a success that changes nothing. The Add button on
+	// a sequel alert is retried when its first answer got lost on the way to
+	// the phone, and a failure here would leave it stuck on screen for good.
+	if have, err := s.st.ShowBySlug(slug); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	} else if have != nil {
+		writeJSON(w, map[string]any{
+			"id": have.ID, "name": have.CanonicalName, "slug": have.Slug, "start_ep": have.StartEp,
+			"already": true,
+		})
+		return
+	}
 	sh, err := s.createShowFromSlug(slug, startNext)
 	if err != nil {
 		// A 404 from the schedule is the user's typo: the site is up and says

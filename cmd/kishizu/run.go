@@ -46,7 +46,7 @@ func alert(n notify.Notifier, title, message string, priority notify.Priority) {
 //
 // The loop exits when ctx is cancelled, so SIGINT/SIGTERM stop the pollers,
 // the sweepers and the schedule refresh together with the HTTP server.
-func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl download.Downloader, scheme *naming.Scheme, cfg *config.File, n notify.Notifier, ttCache *schedule.Cache, indexer *nyaa.Client) {
+func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl download.Downloader, scheme *naming.Scheme, cfg *config.File, n notify.Notifier, ttCache *schedule.Cache, indexer *nyaa.Client, sequels sequelAlerter) {
 	s := cfg.Server
 	interval, err := time.ParseDuration(s.Interval)
 	if err != nil {
@@ -254,6 +254,7 @@ func runLoop(ctx context.Context, st *store.Store, artCache *art.Cache, dl downl
 			} else {
 				finished++
 			}
+			sequels.check(sh, info)
 			if info.ImageURL != "" && info.ImageURL != sh.ImageURL {
 				_ = st.SetImageURL(sh.ID, info.ImageURL)
 			}
@@ -364,7 +365,7 @@ func applyAnchor(st *store.Store, sh *store.Show, info *schedule.Show) bool {
 // refreshShow re-reads one show's page and applies what it publishes: status,
 // anchor, art. The same writes the daily refresh makes, scoped to one show so a
 // watch signal can afford it. A show with no slug has no page to fetch.
-func refreshShow(st *store.Store, artCache *art.Cache, showID int64) {
+func refreshShow(st *store.Store, artCache *art.Cache, sequels sequelAlerter, showID int64) {
 	sh, err := st.GetShow(showID)
 	if err != nil || sh == nil || sh.Slug == "" {
 		return
@@ -378,6 +379,7 @@ func refreshShow(st *store.Store, artCache *art.Cache, showID int64) {
 		log.Printf("schedule refresh: %s: %v", sh.CanonicalName, err)
 	}
 	applyAnchor(st, sh, info)
+	sequels.check(sh, info)
 	if info.ImageURL != "" && info.ImageURL != sh.ImageURL {
 		_ = st.SetImageURL(sh.ID, info.ImageURL)
 	}

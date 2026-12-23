@@ -65,6 +65,10 @@ type Show struct {
 	ImageURL string
 	// MyAnimeListID is the cross-reference the page links to. 0 when absent.
 	MyAnimeListID int
+	// Sequels are the shows the page's Related Anime block marks "Sequel".
+	// Empty for an API record, which does not carry relations: absence there
+	// is not evidence that there is no sequel.
+	Sequels []Related
 	// Source records where this record came from: the show page or the JSON
 	// API. It matters for the anchor — an API record carries no countdown, so
 	// "no episode here" must not be read as "nothing is scheduled".
@@ -73,6 +77,12 @@ type Show struct {
 	// A block that is present but not fully readable is a parse failure, not
 	// an absence, so callers keep the last known anchor rather than clearing.
 	CountdownPresent bool
+}
+
+// Related is another show the page links to.
+type Related struct {
+	Slug  string
+	Title string
 }
 
 // Sources for Show.Source.
@@ -412,6 +422,31 @@ func ParseShow(r io.Reader, slug string) (*Show, error) {
 			}
 			sh.Names[kind] = append(sh.Names[kind], name)
 		}
+	})
+
+	// Related anime: each tile is a link carrying its own relation label
+	// (Prequel, Sequel, Side Story, Other).
+	walk(doc, func(n *html.Node) {
+		if n.Type != html.ElementNode || n.Data != "a" || !hasClass(n, "relation-tile") {
+			return
+		}
+		label := findFirst(n, func(c *html.Node) bool { return hasClass(c, "relation-text") })
+		if label == nil || !strings.EqualFold(text(label), "Sequel") {
+			return
+		}
+		rel := Related{Slug: SlugFromURL(attr(n, "href"))}
+		if t := findFirst(n, func(c *html.Node) bool { return hasClass(c, "related-anime-title") }); t != nil {
+			rel.Title = text(t)
+		}
+		if rel.Slug == "" || rel.Slug == slug {
+			return
+		}
+		for _, have := range sh.Sequels {
+			if have.Slug == rel.Slug {
+				return
+			}
+		}
+		sh.Sequels = append(sh.Sequels, rel)
 	})
 
 	if sh.Title == "" {

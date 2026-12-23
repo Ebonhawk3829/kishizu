@@ -39,11 +39,24 @@ var gotifyLevels = map[Priority]int{
 }
 
 func (g *gotifyNotifier) Send(title, message string, priority Priority) error {
-	body, err := json.Marshal(map[string]any{
-		"title":    title,
-		"message":  message,
-		"priority": gotifyLevels[priority],
-	})
+	return g.SendMessage(Message{Title: title, Body: message, Priority: priority})
+}
+
+// SendMessage leaves the button out: Gotify has none.
+func (g *gotifyNotifier) SendMessage(m Message) error {
+	payload := map[string]any{
+		"title":    m.Title,
+		"message":  m.Body,
+		"priority": gotifyLevels[m.Priority],
+	}
+	if m.Link != "" {
+		payload["extras"] = map[string]any{
+			"client::notification": map[string]any{
+				"click": map[string]string{"url": m.Link},
+			},
+		}
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

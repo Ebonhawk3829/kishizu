@@ -110,6 +110,11 @@ type NotifierConfig struct {
 	// GotifyToken is a Gotify app token. A secret: never written back to
 	// the file by the UI, and never logged.
 	GotifyToken string `yaml:"gotify_token" json:"gotify_token"`
+	// PublicURL is where the user's phone reaches kishizu, e.g.
+	// https://anime.example.com. It is what the Add button on a sequel alert
+	// calls; without it the alert has no button. kishizu cannot work this
+	// out itself: behind a proxy or in a container it only knows its own port.
+	PublicURL string `yaml:"public_url" json:"public_url"`
 }
 
 // IndexerConfig is where releases are searched for.
@@ -315,6 +320,9 @@ func mergeServer(dst, src *Server) {
 	}
 	if src.Notifier.GotifyToken != "" {
 		dst.Notifier.GotifyToken = src.Notifier.GotifyToken
+	}
+	if src.Notifier.PublicURL != "" {
+		dst.Notifier.PublicURL = src.Notifier.PublicURL
 	}
 	if src.Indexer.Base != "" {
 		dst.Indexer.Base = src.Indexer.Base

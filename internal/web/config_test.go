@@ -256,7 +256,7 @@ func TestSaveConfigAppliesUnderscoreFields(t *testing.T) {
 	}
 	body := `{"library":"/media/anime","staging":"/downloads/anime","interval":"5m","keep":0,"dry_run":false,
 "downloader":{"kind":"transmission","transmission_rpc":"http://new:9091/transmission/rpc"},
-"notifier":{"kind":"ntfy","ntfy_topic":"http://new:8085/kishizu"},
+"notifier":{"kind":"ntfy","ntfy_topic":"http://new:8085/kishizu","public_url":"https://anime.example.com"},
 "quality":{"resolution_floor":"1080p","group_order":["SubsPlease"]},
 "naming":{"preset":"kishizu","pattern":"","season_folder":false}}`
 	rec := httptest.NewRecorder()
@@ -273,6 +273,9 @@ func TestSaveConfigAppliesUnderscoreFields(t *testing.T) {
 	}
 	if after.Server.Notifier.NtfyTopic != "http://new:8085/kishizu" {
 		t.Errorf("ntfy_topic = %q, want the submitted value", after.Server.Notifier.NtfyTopic)
+	}
+	if after.Server.Notifier.PublicURL != "https://anime.example.com" {
+		t.Errorf("public_url = %q, want the submitted value", after.Server.Notifier.PublicURL)
 	}
 	if after.Server.Quality.ResolutionFloor != "1080p" {
 		t.Errorf("resolution_floor = %q, want the submitted value", after.Server.Quality.ResolutionFloor)
@@ -353,6 +356,7 @@ func TestSaveConfigRejectsInvalid(t *testing.T) {
 		"no library":     `{"staging":"/b","downloader":{"kind":"transmission"},"notifier":{"kind":"none"},"naming":{"preset":"kishizu"}}`,
 		"bad interval":   `{"library":"/a","staging":"/b","interval":"soon","downloader":{"kind":"transmission"},"notifier":{"kind":"none"},"naming":{"preset":"kishizu"}}`,
 		"bad downloader": `{"library":"/a","staging":"/b","downloader":{"kind":"deluge"},"notifier":{"kind":"none"},"naming":{"preset":"kishizu"}}`,
+		"bad address":    `{"library":"/a","staging":"/b","downloader":{"kind":"transmission"},"notifier":{"kind":"ntfy","public_url":"anime.example.com"},"naming":{"preset":"kishizu"}}`,
 		"bad preset":     `{"library":"/a","staging":"/b","downloader":{"kind":"transmission"},"notifier":{"kind":"none"},"naming":{"preset":"jellyfin"}}`,
 		"custom no pat":  `{"library":"/a","staging":"/b","downloader":{"kind":"transmission"},"notifier":{"kind":"none"},"naming":{"preset":"custom"}}`,
 	}

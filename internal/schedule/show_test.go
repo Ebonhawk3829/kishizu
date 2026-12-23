@@ -481,3 +481,35 @@ func TestFetchShowResilientNotFoundNotRetried(t *testing.T) {
 		t.Error("the API must not be consulted for a 404")
 	}
 }
+
+// TestParseShowSequels: only tiles labelled Sequel count, and the name comes
+// from the tile. Markup as on a real page with several relations.
+func TestParseShowSequels(t *testing.T) {
+	const related = `<section id="related-anime-container" class="section-content">
+<div class="relation-type-container">
+  <a href="/anime/one-punch-man-season-2" class="relation-tile">
+    <div class="relation-text prequels-text">Prequel</div>
+    <div class="related-anime-content"><img title="One Punch Man 2">
+      <span class="related-anime-title">One Punch Man 2</span></div></a>
+</div>
+<div class="relation-type-container">
+  <a href="/anime/one-punch-man-3-part-2" class="relation-tile">
+    <div class="relation-text sequels-text">Sequel</div>
+    <div class="related-anime-content"><img title="One Punch Man 3 Part 2">
+      <span class="related-anime-title">One Punch Man 3 &#34;Part 2&#34;</span></div></a>
+</div>
+<div class="relation-type-container">
+  <a href="/anime/one-punch-man-3-specials" class="relation-tile">
+    <div class="relation-text side-stories-text">Side Story</div>
+    <div class="related-anime-content">
+      <span class="related-anime-title">One-Punch Man 3 Specials</span></div></a>
+</div></section>`
+	sh, err := ParseShow(strings.NewReader(
+		`<html><head><title>One Punch Man 3 | AnimeSchedule</title></head><body>`+related+`</body></html>`), "one-punch-man-3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sh.Sequels) != 1 || sh.Sequels[0] != (Related{Slug: "one-punch-man-3-part-2", Title: `One Punch Man 3 "Part 2"`}) {
+		t.Errorf("Sequels = %+v, want only the sequel", sh.Sequels)
+	}
+}

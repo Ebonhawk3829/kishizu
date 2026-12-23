@@ -56,6 +56,9 @@ server:
     # ntfy, gotify or none.
     kind: none
     ntfy_topic: https://ntfy.sh/your-topic
+    # Where your phone reaches kishizu. Sequel alerts sent through ntfy then
+    # carry a button that adds the show. Leave unset for no button.
+    # public_url: https://anime.example.com
     gotify_url: ""
     # Leave empty and set KISHIZU_GOTIFY_TOKEN instead, to keep the token out
     # of this file entirely.

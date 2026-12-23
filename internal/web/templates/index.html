@@ -873,7 +873,7 @@ async function createShow(body, errId) {
   try {
     const r = await api('/api/shows', body);
     el('add-name').value = '';
-    toast(`Added ${r.name}.`);
+    toast(r.already ? `${r.name} is already in kishizu.` : `Added ${r.name}.`);
     loadShows();
     if (errId === 'browse-error') browse(false); // re-mark the row as tracked
   } catch (e) { fieldError(errId, e.message); }
@@ -1077,7 +1077,9 @@ function renderSettings() {
     <div class="fields">
       <div><label for="set-nt">Service</label><select id="set-nt">${opts(c.notifiers, v.notifier.kind)}</select></div>
       <div class="nt-ntfy"><label for="set-ntfy">ntfy topic</label><input id="set-ntfy" type="text" value="${escapeHtml(v.notifier.ntfy_topic)}">
-        <div class="hint">The topic URL kishizu posts stall and deletion alerts to.</div></div>
+        <div class="hint">The topic URL kishizu posts its alerts to.</div></div>
+      <div class="nt-ntfy"><label for="set-public-url">Kishizu address</label><input id="set-public-url" type="text" value="${escapeHtml(v.notifier.public_url || '')}" placeholder="https://anime.example.com">
+        <div class="hint">Where your phone reaches kishizu. Puts an Add button on sequel alerts. Needs a restart.</div></div>
       <div class="nt-gotify"><label for="set-gotify">Gotify URL</label><input id="set-gotify" type="text" value="${escapeHtml(v.notifier.gotify_url)}"></div>
       <div class="nt-gotify"><label for="set-gotify-token">Gotify token</label><input id="set-gotify-token" type="password" value="${escapeHtml(v.notifier.gotify_token)}" placeholder="unchanged"></div>
     </div>
@@ -1317,6 +1319,7 @@ async function saveSettings() {
       ntfy_topic: el('set-ntfy').value.trim(),
       gotify_url: el('set-gotify').value.trim(),
       gotify_token: el('set-gotify-token').value,
+      public_url: el('set-public-url').value.trim(),
     },
     // Indexer is deliberately absent: it is yaml-only, and the server
     // preserves the file's values when the request omits them. The group

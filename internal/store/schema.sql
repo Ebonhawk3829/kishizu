@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS preference (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Sequels the user has been told about, by animeschedule slug. Each is
+-- mentioned once. Deliberately not tied to a show row: it has to outlive
+-- deleting the finished season, and deleting the sequel itself.
+CREATE TABLE IF NOT EXISTS sequel_alert (
+    slug       TEXT PRIMARY KEY,
+    alerted_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- The decision record: what kishizu saw and why it did or did not act, kept
 -- for seven days. It exists so "why didn't it download?" has an answer that
 -- comes from what happened rather than from guesswork. Nothing reads it to

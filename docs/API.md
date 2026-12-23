@@ -75,6 +75,9 @@ and every alternative name.
 {"name":"https://animeschedule.net/anime/re-zero-kara-hajimeru-isekai-seikatsu-4"}
 ```
 
+Adding a show that is already tracked succeeds and changes nothing; the
+response then carries `"already": true`.
+
 An `aliases` array is accepted for compatibility with older clients but
 ignored: the schedule page is the alias source, and it fills in every
 alternative name on add. To force an alias the schedule does not know, list

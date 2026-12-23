@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -244,6 +245,12 @@ func validateServer(s *config.Server) error {
 	if _, err := notify.ParseKind(s.Notifier.Kind); err != nil {
 		return err
 	}
+	if u := s.Notifier.PublicURL; u != "" {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+			return fmt.Errorf("kishizu address %q must be a full address, like https://anime.example.com", u)
+		}
+	}
 	if s.Indexer.MinInterval != "" {
 		if _, err := time.ParseDuration(s.Indexer.MinInterval); err != nil {
 			return fmt.Errorf("indexer.min_interval %q: %w", s.Indexer.MinInterval, err)
@@ -296,6 +303,7 @@ func (s *Server) configView(cfg *config.Server) map[string]any {
 			"gotify_url":       cfg.Notifier.GotifyURL,
 			"gotify_token":     mask(cfg.Notifier.GotifyToken),
 			"gotify_token_env": gotifyFromEnv,
+			"public_url":       cfg.Notifier.PublicURL,
 		},
 		"indexer": map[string]any{
 			"base":         cfg.Indexer.Base,

@@ -212,8 +212,9 @@ func runServe(st *store.Store, cfg *config.File, f *flags, indexer *nyaa.Client)
 	// Watch signals re-read the watched show's own page, so a season the site
 	// just marked Finished reclassifies in seconds rather than at the next
 	// daily pass.
-	srv.SetRefreshShow(func(showID int64) { refreshShow(st, artCache, showID) })
-	go runLoop(ctx, st, artCache, dl, scheme, cfg, n, ttCache, indexer)
+	sequels := sequelAlerter{st: st, n: n, publicURL: cfg.Server.Notifier.PublicURL}
+	srv.SetRefreshShow(func(showID int64) { refreshShow(st, artCache, sequels, showID) })
+	go runLoop(ctx, st, artCache, dl, scheme, cfg, n, ttCache, indexer, sequels)
 	if err := srv.ListenAndServe(ctx, f.serve); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
 		os.Exit(1)

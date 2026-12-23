@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,12 +36,49 @@ var ntfyLevels = map[Priority]int{
 }
 
 func (n *ntfyNotifier) Send(title, message string, priority Priority) error {
-	req, err := http.NewRequest(http.MethodPost, n.url, strings.NewReader(message))
+	return n.SendMessage(Message{Title: title, Body: message, Priority: priority})
+}
+
+// ntfyAction is ntfy's "http" action button. Clear dismisses the notification
+// only once the request has succeeded, so one that stays on screen is how a
+// failure shows.
+type ntfyAction struct {
+	Action  string            `json:"action"`
+	Label   string            `json:"label"`
+	URL     string            `json:"url"`
+	Method  string            `json:"method"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
+	Clear   bool              `json:"clear"`
+}
+
+func (n *ntfyNotifier) SendMessage(m Message) error {
+	req, err := http.NewRequest(http.MethodPost, n.url, strings.NewReader(m.Body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Title", title)
-	req.Header.Set("Priority", fmt.Sprint(ntfyLevels[priority]))
+	req.Header.Set("Title", m.Title)
+	req.Header.Set("Priority", fmt.Sprint(ntfyLevels[m.Priority]))
+	if m.Link != "" {
+		req.Header.Set("Click", m.Link)
+	}
+	if m.Button != nil {
+		// JSON rather than ntfy's comma-separated form, which would need its
+		// own quoting for a body full of commas and quotes.
+		actions, err := json.Marshal([]ntfyAction{{
+			Action:  "http",
+			Label:   m.Button.Label,
+			URL:     m.Button.URL,
+			Method:  http.MethodPost,
+			Headers: map[string]string{"Content-Type": "application/json"},
+			Body:    m.Button.JSON,
+			Clear:   true,
+		}})
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Actions", string(actions))
+	}
 	resp, err := n.hc.Do(req)
 	if err != nil {
 		return err

@@ -136,3 +136,25 @@ func TestNamesAreSet(t *testing.T) {
 		}
 	}
 }
+
+// TestGotifyKeepsTheLink: Gotify has no buttons, so the link is the only way
+// to act on the message.
+func TestGotifyKeepsTheLink(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	err := NewGotify(srv.URL, "T").SendMessage(Message{
+		Title: "t", Body: "m", Link: "https://example.com/show",
+		Button: &Button{Label: "Add", URL: "https://example.com/add", JSON: "{}"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"client::notification":{"click":{"url":"https://example.com/show"}}`) {
+		t.Errorf("body = %s, want the link as the click address", body)
+	}
+}
