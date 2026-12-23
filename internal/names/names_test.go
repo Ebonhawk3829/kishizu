@@ -14,6 +14,8 @@ func TestClean(t *testing.T) {
 		"Mushoku Tensei III: Isekai Ittara Honki Dasu Part 2 (Mushoku Tensei: Jobless Reincarnation Season 3 Part 2)": {
 			"Mushoku Tensei III: Isekai Ittara Honki Dasu Part 2", "Mushoku Tensei: Jobless Reincarnation Season 3 Part 2"},
 		"Spy x Family (2026)": {"Spy x Family (2026)"},
+		"Dragon Ball Super: Beerus: Episode 12 Release Date & Countdown": {"Dragon Ball Super: Beerus"},
+		"Akane-banashi: Episodes, Streams & Where to Watch":              {"Akane-banashi"},
 	}
 	for in, want := range cases {
 		if got := Clean(in); !reflect.DeepEqual(got, want) {

@@ -14,8 +14,13 @@ import (
 	"strings"
 )
 
-// siteSuffix is what the schedule's page title appends to the show's name.
-var siteSuffix = regexp.MustCompile(`(?i)\s*:\s*release date.*$`)
+// siteSuffix is what the schedule's page title appends to the show's name. It
+// differs by status:
+//
+//	upcoming  ": Release Date, Premiere Countdown & Streams"
+//	airing    ": Episode 12 Release Date & Countdown"
+//	finished  ": Episodes, Streams & Where to Watch"
+var siteSuffix = regexp.MustCompile(`(?i)\s*:\s*((episode \d+ )?release date|episodes, streams).*$`)
 
 // Clean returns the usable names inside one raw name: the site suffix
 // removed, and a "Romaji (English)" pair split into its two halves. A name
