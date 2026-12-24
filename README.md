@@ -272,6 +272,10 @@ in the title, which is why the shorter forms matter. Add a name here if a group
 titles the show in a way none of the names cover. A card says so when none of
 its names find the show once it is airing.
 
+**Renaming.** The same panel changes what the show itself is called. Its folder
+and files use that name, so shorten a long one here: Windows cannot open paths
+over 260 characters. The name is fixed once the first episode downloads.
+
 **Catching up a show already airing.** When a show you add already has episodes
 out, kishizu asks where to start: **Download from episode 1** to backfill the
 ones you missed, or **Start at episode N** to ignore the backlog and only track

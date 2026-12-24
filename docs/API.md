@@ -36,6 +36,7 @@ Every tracked show.
   {
     "id": 1,
     "name": "Tomb Raider King",
+    "page_url": "https://animeschedule.net/anime/dogul-wang",
     "next": 10,
     "aliases": ["Dogul Wang"],
     "offsets": {"VARYG": 0},
@@ -51,6 +52,8 @@ Every tracked show.
   }
 ]
 ```
+
+`page_url` is the show's animeschedule page, absent for a show without one.
 
 `state` is one of: `upcoming`, `needs training`, `hunting`, `downloading`,
 `ready to watch`, `missing`, `no release found`, `up-to-date`, `complete`.
@@ -116,6 +119,17 @@ choice before anything is created. Same `name` input as add.
 `next_episode` is the episode that next airs; `next_episode > 1` means episodes
 have already been released. A failure here is not authoritative — it is the
 same lookup add performs.
+
+### `POST /api/shows/{id}/rename`
+
+```json
+{"name":"Isekai Munchkin"}
+```
+
+Changes the show's name, which is also the name of its folder. The old name is
+kept as an alias, so searching and matching are unaffected. Refused with `409`
+once an episode has been downloaded, or when another show would use the same
+folder, and with `400` for an empty name or one over 100 characters.
 
 ### `DELETE /api/shows`
 

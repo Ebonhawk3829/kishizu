@@ -189,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	// A show's names: what it is searched for and matched by.
 	mux.HandleFunc("GET /api/shows/{id}/names", s.handleNames)
 	mux.HandleFunc("POST /api/shows/{id}/names", s.handleAddName)
+	mux.HandleFunc("POST /api/shows/{id}/rename", s.handleRename)
 	mux.HandleFunc("DELETE /api/shows/{id}/names", s.handleRemoveName)
 	mux.HandleFunc("POST /api/train/start", s.handleTrainStart)
 	mux.HandleFunc("GET /api/train/state", s.handleTrainState)
@@ -1085,8 +1086,8 @@ func (s *Server) handleAddShow(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, fmt.Errorf("could not read that show's page: %v", err))
 		return
 	}
-	log.Printf("add-show: %s (%d aliases, slug %q, start ep %d)",
-		sh.CanonicalName, len(sh.Aliases), sh.Slug, sh.StartEp)
+	log.Printf("add-show: %s (id %d, %d aliases, slug %q, start ep %d)",
+		sh.CanonicalName, sh.ID, len(sh.Aliases), sh.Slug, sh.StartEp)
 	writeJSON(w, map[string]any{
 		"id": sh.ID, "name": sh.CanonicalName, "slug": sh.Slug, "start_ep": sh.StartEp,
 	})
@@ -1404,6 +1405,8 @@ type showJSON struct {
 	// Display is the name to show: the stored name cleaned of the schedule
 	// site's page suffix and its "(English)" half. Name stays the identity.
 	Display string `json:"display"`
+	// PageURL is the show's animeschedule page. Empty for a show without one.
+	PageURL string `json:"page_url,omitempty"`
 	// NotFound is true when the show is airing and the last search, across
 	// all of its names, found no release of it.
 	NotFound bool `json:"not_found"`
@@ -1478,6 +1481,9 @@ func (s *Server) handleListShows(w http.ResponseWriter, r *http.Request) {
 			Finished: sh.Finished() && !s.st.Owed(sh.ID, time.Now()),
 			ImageURL: s.imageFor(sh),
 			Display:  displayName(sh.CanonicalName),
+		}
+		if sh.Slug != "" {
+			j.PageURL = schedule.ShowURL(sh.Slug)
 		}
 		if e := s.st.JournalEntryFor(sh.ID, "show", store.JournalFound); e != nil && e.Outcome == "none" {
 			j.NotFound = true

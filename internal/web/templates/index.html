@@ -118,6 +118,10 @@
     font-size: 16px; font-weight: 450; letter-spacing: -.01em;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  /* The name opens the show's animeschedule page. It reads as a name first,
+     so it only looks like a link when pointed at. */
+  .row .name a { color: inherit; text-decoration: none; }
+  .row .name a:hover, .row .name a:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
   .row .sub {
     font-size: 13.5px; color: var(--t3); margin-top: 4px;
     font-variant-numeric: tabular-nums;
@@ -561,6 +565,14 @@
     <div class="modal-head">
       <span id="names-heading">Names</span>
       <button class="btn ghost" id="btn-names-close">Close</button>
+    </div>
+    <div id="rename-box">
+      <div class="fields" style="grid-template-columns:1fr auto">
+        <div><label for="rename-to">Show and folder name</label><input id="rename-to" type="text" maxlength="100"></div>
+        <div><button class="btn" id="btn-rename">Rename</button></div>
+      </div>
+      <p class="hint" id="rename-hint"></p>
+      <div class="field-error" id="rename-error"></div>
     </div>
     <p class="hint">Kishizu searches Nyaa with these names, and with each one's season and subtitle taken off. Add a name a release group uses if a show isn't being found.</p>
     <div class="modal-scroll">
@@ -1439,11 +1451,16 @@ function card(s) {
     ? `<img class="art" src="${escapeHtml(s.image_url)}" loading="lazy" alt="">`
     : `<div class="art"></div>`;
 
+  const title = escapeHtml(s.display || s.name);
+  const name = s.page_url
+    ? `<a href="${escapeHtml(s.page_url)}" target="_blank" rel="noopener">${title}</a>`
+    : title;
+
   return `
   <div class="row" id="row-${s.id}">
     ${art}
     <div>
-      <div class="name" title="${escapeHtml(s.display || s.name)}">${escapeHtml(s.display || s.name)}</div>
+      <div class="name" title="${title}">${name}</div>
       <div class="sub">${air}${untrained}${notFound}</div>
     </div>
     <span class="st ${cls}"><span class="dot"></span>${escapeHtml(st)}${dlLink}</span>
@@ -1458,7 +1475,9 @@ async function openNames(id, title) {
   namesShow = id;
   el('names-heading').textContent = title;
   el('names-add').value = '';
+  el('rename-to').value = '';
   fieldError('names-error', '');
+  fieldError('rename-error', '');
   show('names-modal', true);
   await loadNames();
 }
@@ -1466,6 +1485,11 @@ async function openNames(id, title) {
 async function loadNames() {
   try {
     const r = await api(`/api/shows/${namesShow}/names`);
+    if (!el('rename-to').value) el('rename-to').value = r.name;
+    el('rename-to').disabled = el('btn-rename').disabled = !r.can_rename;
+    el('rename-hint').textContent = r.can_rename
+      ? 'You can change this until the first episode downloads.'
+      : 'Episodes have downloaded into a folder with this name, so it can no longer change.';
     el('names-list').innerHTML = r.names.map(n => `
       <div class="row" style="grid-template-columns:1fr auto">
         <div><div class="name">${escapeHtml(n.name)}</div>
@@ -1477,6 +1501,19 @@ async function loadNames() {
     el('names-searches').innerHTML = 'Searches sent to Nyaa:<br>' + rows.join('<br>') +
       (r.found ? `<br><br>Last check: ${escapeHtml(r.found)}.` : '');
   } catch (e) { fieldError('names-error', e.message); }
+}
+
+async function renameShow() {
+  const name = el('rename-to').value.trim();
+  try {
+    const r = await api(`/api/shows/${namesShow}/rename`, { name });
+    fieldError('rename-error', '');
+    el('rename-to').value = r.name;
+    el('names-heading').textContent = r.name;
+    toast(`Renamed to ${r.name}.`);
+    loadShows();
+    await loadNames();
+  } catch (e) { fieldError('rename-error', e.message); }
 }
 
 async function addName() {
@@ -2048,6 +2085,8 @@ function wireActions() {
   el('btn-start-next').onclick = () => chooseStart('next');
   el('btn-start-cancel').onclick = closeStartChoice;
   el('btn-names-close').onclick = () => show('names-modal', false);
+  el('btn-rename').onclick = renameShow;
+  el('rename-to').addEventListener('keydown', e => { if (e.key === 'Enter') renameShow(); });
   el('btn-names-add').onclick = addName;
   el('names-add').addEventListener('keydown', e => { if (e.key === 'Enter') addName(); });
   el('btn-settings-open').onclick = openSettings;
